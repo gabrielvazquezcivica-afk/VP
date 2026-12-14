@@ -1,16 +1,9 @@
 
-const os = await import('node:os')
+import os from 'node:os'
 
 const handler = async (sock, msg, { botInfo }) => {
     const start = Date.now()
 
-    await sock.sendMessage(
-        msg.key.remoteJid,
-        { text: '🏓 PING...' },
-        { quoted: msg }
-    )
-
-    const ping = Date.now() - start
     const uptime = process.uptime()
 
     const formatTime = seconds => {
@@ -20,6 +13,8 @@ const handler = async (sock, msg, { botInfo }) => {
 
         return `${h}h ${m}m ${s}s`
     }
+
+    const ping = Date.now() - start
 
     const text = `
 ╭━━〔 🏓 VIP BOT 〕━━╮
@@ -31,7 +26,7 @@ const handler = async (sock, msg, { botInfo }) => {
  ✦ Bot: ${botInfo?.isPrincipal ? 'Principal' : 'Sub Bot'}
 
 ╰━━━━━━━━━━━━━━━━━━╯
-    `.trim()
+`.trim()
 
     await sock.sendMessage(
         msg.key.remoteJid,
