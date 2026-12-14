@@ -16,8 +16,10 @@ const SESSION_DIR = path.resolve('./sessions/subs')
 const sleep = ms =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-// Sub bots registrados
 export const subBots = new Map()
+
+// Intentos de vinculación pendientes
+const pendingBots = new Map()
 
 // Conectar sub bot
 export async function connectSubBot(phone, onSocket = () => {}) {
@@ -28,7 +30,11 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     }
 
     if (subBots.has(id)) {
-        throw new Error('Este número ya está registrado como sub bot.')
+        throw new Error('Este número ya está conectado como sub bot.')
+    }
+
+    if (pendingBots.has(id)) {
+        throw new Error('Ya existe un intento de vinculación pendiente para este número.')
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true })
@@ -41,18 +47,54 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     let reconnectTimer = null
     let reconnecting = false
     let discarding = false
+    let everConnected = false
 
     const bot = {
         id,
-        status: 'connecting',
+        status: 'pending',
         socket: null,
         code: null,
         createdAt: Date.now()
     }
 
-    subBots.set(id, bot)
+    pendingBots.set(id, bot)
 
-    // Programar reconexión
+    // Limpiar intento fallido
+    async function cleanup() {
+        if (discarding) return
+
+        discarding = true
+
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer)
+            reconnectTimer = null
+        }
+
+        pendingBots.delete(id)
+        subBots.delete(id)
+
+        bot.status = 'error'
+        bot.socket = null
+
+        if (sock) {
+            try {
+                sock.end()
+            } catch {}
+        }
+
+        try {
+            await fs.promises.rm(sessionPath, {
+                recursive: true,
+                force: true
+            })
+
+            console.log(`Intento de vinculación eliminado: ${id}`)
+        } catch (error) {
+            console.error('Error limpiando sesión:', error.message)
+        }
+    }
+
+    // Reconectar solamente bots que ya se vincularon
     function reconnect() {
         if (reconnecting || discarding) return
 
@@ -106,14 +148,13 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
         sock = newSocket
         bot.socket = newSocket
-        bot.status = 'connecting'
 
         try {
             onSocket(newSocket, id)
         } catch (error) {
             console.error(
                 `Error registrando socket ${id}:`,
-                error
+                error.message
             )
         }
 
@@ -126,13 +167,20 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             if (discarding) return
 
             if (connection === 'connecting') {
-                bot.status = 'connecting'
+                bot.status = everConnected
+                    ? 'reconnecting'
+                    : 'pending'
             }
 
             if (connection === 'open') {
-                bot.status = 'connected'
+                everConnected = true
                 reconnecting = false
+
+                bot.status = 'connected'
                 bot.code = null
+
+                pendingBots.delete(id)
+                subBots.set(id, bot)
 
                 console.log(`Sub bot conectado: ${id}`)
             }
@@ -150,9 +198,16 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                     `Sub bot desconectado: ${id} | Código: ${reason ?? 'desconocido'}`
                 )
 
+                // Si nunca se vinculó, limpiar el intento
+                if (!everConnected) {
+                    await cleanup()
+                    return
+                }
+
+                // Sesión cerrada desde WhatsApp
                 if (reason === DisconnectReason.loggedOut) {
-                    bot.status = 'loggedOut'
                     discarding = true
+                    bot.status = 'loggedOut'
 
                     if (reconnectTimer) {
                         clearTimeout(reconnectTimer)
@@ -160,21 +215,14 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                     }
 
                     subBots.delete(id)
+                    pendingBots.delete(id)
 
-                    try {
-                        await fs.promises.rm(sessionPath, {
-                            recursive: true,
-                            force: true
-                        })
+                    await fs.promises.rm(sessionPath, {
+                        recursive: true,
+                        force: true
+                    })
 
-                        console.log(`Sesión desvinculada eliminada: ${id}`)
-                    } catch (error) {
-                        console.error(
-                            `Error eliminando sesión ${id}:`,
-                            error.message
-                        )
-                    }
-
+                    console.log(`Sesión desvinculada eliminada: ${id}`)
                     return
                 }
 
@@ -192,7 +240,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     try {
         const { socket, state } = await createSocket()
 
-        // Comprobar si ya tiene sesión vinculada
+        // Si ya existe una sesión vinculada
         if (state.creds.registered) {
             return {
                 id,
@@ -202,7 +250,6 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             }
         }
 
-        // Esperar antes de solicitar el código
         await sleep(3000)
 
         if (
@@ -211,16 +258,20 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             !bot.socket
         ) {
             throw new Error(
-                'La conexión se cerró antes de generar el código.'
+                'La conexión se cerró antes de solicitar el código.'
             )
         }
 
-        // Generar código
+        // Solicitar código de vinculación
         const code = await socket.requestPairingCode(id)
+
+        if (discarding || sock !== socket) {
+            throw new Error('El intento de vinculación se cerró.')
+        }
 
         bot.code = code
 
-        console.log(`Código de vinculación generado para ${id}`)
+        console.log(`Código generado para ${id}`)
 
         return {
             id,
@@ -230,46 +281,12 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         }
 
     } catch (error) {
-        discarding = true
-        reconnecting = false
-
-        if (reconnectTimer) {
-            clearTimeout(reconnectTimer)
-            reconnectTimer = null
-        }
-
-        bot.status = 'error'
-        bot.socket = null
-
-        subBots.delete(id)
-
-        // Cerrar conexión
-        if (sock) {
-            try {
-                sock.end(error)
-            } catch {}
-        }
-
-        // Eliminar sesión por cualquier error inicial
-        try {
-            await fs.promises.rm(sessionPath, {
-                recursive: true,
-                force: true
-            })
-
-            console.log(`Sesión eliminada por error: ${id}`)
-        } catch (deleteError) {
-            console.error(
-                `Error eliminando sesión ${id}:`,
-                deleteError.message
-            )
-        }
-
+        await cleanup()
         throw error
     }
 }
 
-// Consultar todos los sub bots
+// Consultar sub bots conectados
 export function getSubBots() {
     return [...subBots.values()].map(bot => ({
         id: bot.id,
@@ -278,12 +295,12 @@ export function getSubBots() {
     }))
 }
 
-// Consultar un sub bot
+// Consultar un sub bot conectado
 export function getSubBot(phone) {
     const id = String(phone).replace(/\D/g, '')
     const bot = subBots.get(id)
 
-    if (!bot) return null
+    if (!bot || bot.status !== 'connected') return null
 
     return {
         id: bot.id,
