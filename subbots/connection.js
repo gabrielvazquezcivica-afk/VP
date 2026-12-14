@@ -141,7 +141,6 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 )
             },
             printQRInTerminal: false,
-            browser: ['VIP BOT SUB', 'Chrome', '1.0.0'],
             markOnlineOnConnect: true,
             syncFullHistory: false
         })
