@@ -1,5 +1,4 @@
 
-import "./settings.js";
 import handler from '#handler';
 import events from '#events';
 
