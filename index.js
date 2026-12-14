@@ -9,6 +9,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { connect } from './lib/connection.js'
+import { restoreSubBots } from './lib/subbots.js'
 
 // Plugins
 const plugins = new Map()
@@ -23,6 +24,7 @@ const registeredSockets = new WeakSet()
 
 const PREFIX = '.'
 
+// Obtener texto del mensaje
 function getMessageText(message) {
   if (!message) return ''
 
@@ -40,6 +42,7 @@ function getMessageText(message) {
   )
 }
 
+// Decodificar JID
 function decodeJid(jid = '') {
   if (!jid) return jid
 
@@ -134,8 +137,8 @@ async function handleMessages(sock, update, botInfo = {}) {
   const messages = update.messages || []
 
   for (const msg of messages) {
-    try { 
-if (!msg.message) continue
+    try {
+      if (!msg.message) continue
 
       const chat = msg.key.remoteJid
 
@@ -263,18 +266,29 @@ function registerSocket(sock, botInfo = {}) {
   return sock
 }
 
-// Disponible para plugins
+// Disponible para plugins y subbots
 globalThis.registerSocket = registerSocket
 
-// Iniciar VIP BOT
-async function startBot() {
-  console.log(chalk.green('╔══════════════════════════════╗'))
-  console.log(chalk.green('║           VIP BOT            ║'))
-  console.log(chalk.green('║         Iniciando...         ║'))
-  console.log(chalk.green('╚══════════════════════════════╝'))
+// Registrar subbots restaurados
+function registerSubBot(subSock, id) {
+  registerSocket(subSock, {
+    id,
+    isPrincipal: false,
+    isSubBot: true
+  })
+}
 
+ // 1. Cargar todos los plugins
   await loadPlugins()
 
+  // 2. Restaurar sesiones de subbots
+  console.log(
+    chalk.yellow('\n[SUBBOTS] Revisando sesiones guardadas...\n')
+  )
+
+  await restoreSubBots(registerSubBot)
+
+  // 3. Conectar bot principal
   await connect(sock => {
     registerSocket(sock, {
       id: 'principal',
