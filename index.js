@@ -13,20 +13,23 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import chalk from 'chalk'
 
-// Configuración
+// CONFIGURACIÓN
 const PREFIX = '.'
 const PLUGINS_DIR = path.resolve('./plugins')
 
-// Sistema de plugins
+// SISTEMA DE PLUGINS
 export const plugins = new Map()
 
 globalThis.plugins = plugins
 globalThis.subBots = subBots
 
-// Evitar mensajes duplicados
+// SOCKETS REGISTRADOS
+const registeredSockets = new WeakSet()
+
+// MENSAJES PROCESADOS
 const processedMessages = new Set()
 
-// Buscar plugins
+// BUSCAR PLUGINS
 async function getPluginFiles(directory) {
     const files = []
 
@@ -55,7 +58,7 @@ async function getPluginFiles(directory) {
     return files
 }
 
-// Cargar plugins
+// CARGAR PLUGINS
 export async function loadPlugins() {
     plugins.clear()
 
@@ -75,11 +78,16 @@ export async function loadPlugins() {
                 module.handler
 
             if (typeof handler !== 'function') {
-                console.log(chalk.yellow(`Plugin ignorado: ${file}`))
+                console.log(
+                    chalk.yellow(`Plugin ignorado: ${file}`)
+                )
                 continue
             }
 
-            let commands = handler.command || handler.help || []
+            let commands =
+                handler.command ||
+                handler.help ||
+                []
 
             if (!Array.isArray(commands)) {
                 commands = [commands]
@@ -94,25 +102,37 @@ export async function loadPlugins() {
                 )
             }
 
-            console.log(chalk.green(`Plugin cargado: ${path.basename(file)}`))
+            console.log(
+                chalk.green(
+                    `Plugin cargado: ${path.basename(file)}`
+                )
+            )
 
         } catch (error) {
             console.log(
-                chalk.red(`Error en ${file}: ${error.message}`)
+                chalk.red(
+                    `Error en ${file}: ${error.message}`
+                )
             )
         }
     }
 
     console.log(
-        chalk.greenBright(`\nPlugins cargados: ${plugins.size}\n`)
+        chalk.greenBright(
+            `\nPlugins cargados: ${plugins.size}\n`
+        )
     )
 }
 
-// Extraer texto del mensaje
+// EXTRAER TEXTO
 function getMessageText(message) {
-    const msg = message.message
+    if (!message) return ''
 
-    if (!msg) return ''
+    const msg =
+        message.ephemeralMessage?.message ||
+        message.viewOnceMessage?.message ||
+        message.viewOnceMessageV2?.message ||
+        message
 
     return (
         msg.conversation ||
@@ -123,16 +143,20 @@ function getMessageText(message) {
         msg.buttonsResponseMessage?.selectedButtonId ||
         msg.templateButtonReplyMessage?.selectedId ||
         msg.listResponseMessage?.singleSelectReply?.selectedRowId ||
+        msg.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
         ''
     ).trim()
 }
 
-// Obtener usuario
+// OBTENER USUARIO
 function getSender(msg) {
-    return msg.key.participant || msg.key.remoteJid
+    return (
+        msg.key.participant ||
+        msg.key.remoteJid
+    )
 }
 
-// Validar mensajes nuevos
+// VALIDAR MENSAJES NUEVOS
 function isNewMessage(msg, startedAt) {
     const timestamp = Number(msg.messageTimestamp)
 
@@ -143,7 +167,7 @@ function isNewMessage(msg, startedAt) {
     return true
 }
 
-// Procesar mensajes
+// PROCESAR MENSAJES
 export async function handleMessages(sock, update, botInfo = {}) {
     if (update.type !== 'notify') return
 
@@ -158,26 +182,37 @@ export async function handleMessages(sock, update, botInfo = {}) {
 
             const chat = msg.key.remoteJid
 
-            if (!chat || chat === 'status@broadcast') continue
+            if (!chat || chat === 'status@broadcast') {
+                continue
+            }
 
-            const messageId = `${botInfo.id || 'principal'}_${chat}_${msg.key.id}`
+            const messageId =
+                `${botInfo.id || 'principal'}_${chat}_${msg.key.id}`
 
-            if (!msg.key.id || processedMessages.has(messageId)) {
+            if (
+                !msg.key.id ||
+                processedMessages.has(messageId)
+            ) {
                 continue
             }
 
             processedMessages.add(messageId)
 
             if (processedMessages.size > 5000) {
-                const first = processedMessages.values().next().value
+                const first =
+                    processedMessages.values().next().value
+
                 processedMessages.delete(first)
             }
 
             const body = getMessageText(msg)
 
+            // SOLAMENTE COMANDOS CON PREFIJO
             if (!body.startsWith(PREFIX)) continue
 
-            const input = body.slice(PREFIX.length).trim()
+            const input = body
+                .slice(PREFIX.length)
+                .trim()
 
             if (!input) continue
 
@@ -185,9 +220,9 @@ export async function handleMessages(sock, update, botInfo = {}) {
             const command = args.shift().toLowerCase()
             const text = args.join(' ')
 
-            const handler = plugins.get(command)
+            const plugin = plugins.get(command)
 
-            if (!handler) continue
+            if (!plugin) continue
 
             const sender = getSender(msg)
             const isGroup = chat.endsWith('@g.us')
@@ -198,8 +233,12 @@ export async function handleMessages(sock, update, botInfo = {}) {
 
             if (isGroup) {
                 try {
-                    const metadata = await sock.groupMetadata(chat)
-                    groupName = metadata.subject || groupName
+                    const metadata =
+                        await sock.groupMetadata(chat)
+
+                    groupName =
+                        metadata.subject || groupName
+
                 } catch {}
             }
 
@@ -207,29 +246,39 @@ export async function handleMessages(sock, update, botInfo = {}) {
                 msg.pushName ||
                 sender.split('@')[0]
 
-            // Consola de comandos
+            // CONSOLA DE COMANDOS
             console.log('')
-            console.log(chalk.cyan('VIP BOT | COMANDO'))
             console.log(
-                chalk.yellow('Grupo/Chat: ') +
+                chalk.cyan.bold('╭━━〔 VIP BOT | COMANDO 〕')
+            )
+
+            console.log(
+                chalk.yellow('│ Grupo/Chat: ') +
                 chalk.white(groupName)
             )
+
             console.log(
-                chalk.yellow('Usuario: ') +
+                chalk.yellow('│ Usuario: ') +
                 chalk.white(`${userName} (${sender})`)
             )
+
             console.log(
-                chalk.yellow('Comando: ') +
+                chalk.yellow('│ Comando: ') +
                 chalk.white(body)
             )
+
             console.log(
-                chalk.yellow('Bot: ') +
-                chalk.white(botInfo.id || 'VIP BOT PRINCIPAL')
+                chalk.yellow('│ Bot: ') +
+                chalk.white(botInfo.id || 'principal')
+            )
+
+            console.log(
+                chalk.cyan.bold('╰━━━━━━━━━━━━━━━━━━━━')
             )
             console.log('')
 
-            // Ejecutar plugin
-            await handler(sock, msg, {
+            // CONTEXTO DEL PLUGIN
+            await plugin(sock, msg, {
                 command,
                 args,
                 text,
@@ -239,11 +288,14 @@ export async function handleMessages(sock, update, botInfo = {}) {
                 userName,
                 groupName,
                 isGroup,
+
                 plugins,
                 subBots,
+
                 connectSubBot,
                 getSubBots,
                 getSubBot,
+
                 botInfo
             })
 
@@ -256,8 +308,14 @@ export async function handleMessages(sock, update, botInfo = {}) {
     }
 }
 
-// Registrar sockets
+// REGISTRAR SOCKETS
 export function registerSocket(sock, botInfo = {}) {
+    if (!sock || registeredSockets.has(sock)) {
+        return
+    }
+
+    registeredSockets.add(sock)
+
     const info = {
         ...botInfo,
         startedAt: Math.floor(Date.now() / 1000)
@@ -265,18 +323,26 @@ export function registerSocket(sock, botInfo = {}) {
 
     console.log(
         chalk.green(
-            `Eventos registrados: ${info.id || 'VIP BOT PRINCIPAL'}`
+            `[VIP BOT] Eventos registrados: ${info.id || 'principal'}`
         )
     )
 
     sock.ev.on('messages.upsert', update => {
-        handleMessages(sock, update, info)
+        handleMessages(sock, update, info).catch(error => {
+            console.error(
+                chalk.red(
+                    `[VIP BOT ${info.id}] Error de mensajes:`
+                ),
+                error
+            )
+        })
     })
 }
 
+// DISPONIBLE PARA SUBBOTS
 globalThis.registerSocket = registerSocket
 
-// Iniciar VIP BOT
+// INICIAR VIP BOT
 async function start() {
     try {
         console.clear()
@@ -293,8 +359,10 @@ async function start() {
             chalk.cyan('Iniciando sistema principal...\n')
         )
 
+        // CARGAR PLUGINS
         await loadPlugins()
 
+        // CONECTAR PRINCIPAL
         await connect(sock => {
             registerSocket(sock, {
                 id: 'principal',
