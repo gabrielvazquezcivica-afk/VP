@@ -1,33 +1,30 @@
-import makeWASocket, {
-  Browsers,
-  makeCacheableSignalKeyStore,
-  useMultiFileAuthState,
-  fetchLatestBaileysVersion,
-  jidDecode,
-  DisconnectReason
-} from '@whiskeysockets/baileys';
 
-import pino from "pino";
-import qrcode from "qrcode-terminal";
-import chalk from "chalk";
-import fs from "fs";
-import path from "path";
+import {
+  jidDecode
+} from '@whiskeysockets/baileys'
 
-import { connect } from './lib/connection.js';
+import chalk from 'chalk'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { connect } from './lib/connection.js'
 
 // Plugins
-const plugins = new Map();
-globalThis.plugins = plugins;
+const plugins = new Map()
+globalThis.plugins = plugins
 
-// Subbots: ahora se administran desde plugins/code.js
-const subBots = globalThis.subBots ||= new Map();
+// Administrador compartido de subbots
+globalThis.subBots ||= new Map()
+const subBots = globalThis.subBots
 
-const PREFIX = '.';
+// Evita registrar dos veces el mismo socket
+const registeredSockets = new WeakSet()
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const PREFIX = '.'
 
 function getMessageText(message) {
-  if (!message) return '';
+  if (!message) return ''
 
   return (
     message.conversation ||
@@ -40,137 +37,159 @@ function getMessageText(message) {
     message.listResponseMessage?.singleSelectReply?.selectedRowId ||
     message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
     ''
-  );
+  )
 }
 
 function decodeJid(jid = '') {
-  if (!jid) return jid;
+  if (!jid) return jid
 
   if (jid.includes(':')) {
-    const decoded = jidDecode(jid);
+    const decoded = jidDecode(jid)
+
     return decoded?.user && decoded?.server
       ? `${decoded.user}@${decoded.server}`
-      : jid;
+      : jid
   }
 
-  return jid;
+  return jid
 }
 
+// Cargar plugins
 async function loadPlugins() {
-  const pluginsDir = path.resolve('./plugins');
+  const pluginsDir = path.resolve('./plugins')
 
   if (!fs.existsSync(pluginsDir)) {
-    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.mkdirSync(pluginsDir, { recursive: true })
   }
 
+  plugins.clear()
+
   async function scan(dir) {
-    const files = fs.readdirSync(dir, { withFileTypes: true });
+    const files = fs.readdirSync(dir, {
+      withFileTypes: true
+    })
 
     for (const file of files) {
-      const fullPath = path.join(dir, file.name);
+      const fullPath = path.join(dir, file.name)
 
       if (file.isDirectory()) {
-        await scan(fullPath);
-        continue;
+        await scan(fullPath)
+        continue
       }
 
       if (
         !file.isFile() ||
         !/\.(js|mjs)$/i.test(file.name) ||
         file.name.endsWith('.disabled.js')
-      ) continue;
+      ) continue
 
       try {
-        const fileUrl = `${pathToFileURL(fullPath).href}?update=${Date.now()}`;
-        const imported = await import(fileUrl);
+        const fileUrl =
+          `${pathToFileURL(fullPath).href}?update=${Date.now()}`
 
-        const plugin = imported.default || imported.Handler || imported.handler;
+        const imported = await import(fileUrl)
 
-        if (typeof plugin !== 'function') continue;
+        const plugin =
+          imported.default ||
+          imported.Handler ||
+          imported.handler
 
-        const commands = plugin.command || plugin.help || [];
+        if (typeof plugin !== 'function') continue
+
+        const commands = Array.isArray(plugin.command)
+          ? plugin.command
+          : Array.isArray(plugin.help)
+            ? plugin.help
+            : []
 
         for (const command of commands) {
-          if (typeof command !== 'string') continue;
+          if (typeof command !== 'string') continue
 
-          plugins.set(command.toLowerCase(), plugin);
+          plugins.set(command.toLowerCase(), plugin)
         }
 
         console.log(
           chalk.green('[PLUGIN]'),
           chalk.white(file.name),
           chalk.gray(`(${commands.join(', ')})`)
-        );
+        )
       } catch (error) {
         console.log(
           chalk.red(`[PLUGIN ERROR] ${file.name}:`),
           error.message
-        );
+        )
       }
     }
   }
 
-  const { pathToFileURL } = await import('node:url');
-  await scan(pluginsDir);
+  await scan(pluginsDir)
 
   console.log(
     chalk.green(`\n[PLUGINS] ${plugins.size} comandos cargados.\n`)
-  );
+  )
 }
 
+// Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
-  try {
-    const messages = update.messages || [];
+  const messages = update.messages || []
 
-    for (const msg of messages) {
-      if (!msg.message || msg.key.fromMe) continue;
+  for (const msg of messages) {
+    try {
+      if (!msg.message || msg.key.fromMe) continue
 
-      const chat = msg.key.remoteJid;
-      if (!chat || chat === 'status@broadcast') continue;
+      const chat = msg.key.remoteJid
 
-      const text = getMessageText(msg.message).trim();
+      if (!chat || chat === 'status@broadcast') continue
 
-      // Solo procesa comandos con prefijo
-      if (!text.startsWith(PREFIX)) continue;
+      const text = getMessageText(msg.message).trim()
 
-      const args = text.slice(PREFIX.length).trim().split(/\s+/);
-      const command = (args.shift() || '').toLowerCase();
-      const commandText = args.join(' ');
+      // Ignorar mensajes normales
+      if (!text.startsWith(PREFIX)) continue
 
-      if (!command) continue;
+      const args = text.slice(PREFIX.length).trim().split(/\s+/)
+
+      const command = (args.shift() || '').toLowerCase()
+      const commandText = args.join(' ')
+
+      if (!command) continue
 
       const sender = decodeJid(
         msg.key.participant || msg.key.remoteJid
-      );
+      )
 
-      const isGroup = chat.endsWith('@g.us');
+      const isGroup = chat.endsWith('@g.us')
+
       const userName =
         msg.pushName ||
-        sender.split('@')[0];
+        sender.split('@')[0]
 
-      let groupName = 'Chat privado';
+      let groupName = 'Chat privado'
 
       if (isGroup) {
         try {
-          const metadata = await sock.groupMetadata(chat);
-          groupName = metadata.subject || 'Grupo';
-        } catch {}
+          const metadata = await sock.groupMetadata(chat)
+          groupName = metadata.subject || 'Grupo'
+        } catch {
+          groupName = 'Grupo'
+        }
       }
 
-      const plugin = plugins.get(command);
+      const plugin = plugins.get(command)
 
-      if (!plugin) continue;
+      if (!plugin) continue
+
+      const botId = botInfo.id || 'principal'
 
       console.log(
         chalk.cyan('[COMMAND]'),
-        chalk.white(`Bot: ${botInfo.id || 'principal'}`),
+        chalk.white(`Bot: ${botId}`),
         chalk.gray('|'),
         chalk.yellow(`Grupo: ${groupName}`),
         chalk.gray('|'),
         chalk.green(`Usuario: ${userName}`),
         chalk.gray('|'),
         chalk.magenta(`Comando: ${PREFIX}${command}`)
-      );
+      )
 
       await plugin(sock, msg, {
         command,
@@ -182,74 +201,92 @@ async function handleMessages(sock, update, botInfo = {}) {
         userName,
         groupName,
         isGroup,
+
         plugins,
         subBots,
 
-        // Consultar subbots desde otros plugins
-        getSubBots: () => [...subBots.values()],
+        getSubBots: () => [
+          ...subBots.values()
+        ],
 
         getSubBot: phone =>
-          subBots.get(String(phone).replace(/\D/g, '')) || null,
+          subBots.get(
+            String(phone).replace(/\D/g, '')
+          ) || null,
 
         botInfo
-      });
+      })
+
+    } catch (error) {
+      console.log(
+        chalk.red('[MESSAGE ERROR]'),
+        error.stack || error.message
+      )
     }
-  } catch (error) {
-    console.log(
-      chalk.red('[MESSAGE ERROR]'),
-      error.stack || error.message
-    );
   }
 }
 
+// Registrar socket principal o subbot
 function registerSocket(sock, botInfo = {}) {
+  if (!sock || registeredSockets.has(sock)) {
+    return sock
+  }
+
+  registeredSockets.add(sock)
+
   sock.ev.on('messages.upsert', async update => {
-    await handleMessages(sock, update, botInfo);
-  });
+    await handleMessages(sock, update, botInfo)
+  })
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+    const botId = botInfo.id || 'VIP BOT'
+
     if (connection === 'open') {
       console.log(
         chalk.green('[CONNECTED]'),
-        chalk.white(botInfo.id || 'VIP BOT')
-      );
+        chalk.white(botId)
+      )
     }
 
     if (connection === 'close') {
       const statusCode =
-        lastDisconnect?.error?.output?.statusCode;
+        lastDisconnect?.error?.output?.statusCode
 
       console.log(
         chalk.red('[DISCONNECTED]'),
-        chalk.white(botInfo.id || 'VIP BOT'),
+        chalk.white(botId),
         chalk.gray(`Código: ${statusCode || 'desconocido'}`)
-      );
+      )
     }
-  });
+  })
 
-  return sock;
+  return sock
 }
 
-// Permite que plugins/code.js registre sus subbots
-globalThis.registerSocket = registerSocket;
+// Disponible para plugins
+globalThis.registerSocket = registerSocket
 
+// Iniciar VIP BOT
 async function startBot() {
-  console.log(chalk.green('╔══════════════════════════════╗'));
-  console.log(chalk.green('║          VIP BOT             ║'));
-  console.log(chalk.green('║       Iniciando...           ║'));
-  console.log(chalk.green('╚══════════════════════════════╝'));
+  console.log(chalk.green('╔══════════════════════════════╗'))
+  console.log(chalk.green('║           VIP BOT            ║'))
+  console.log(chalk.green('║         Iniciando...         ║'))
+  console.log(chalk.green('╚══════════════════════════════╝'))
 
-  await loadPlugins();
+  await loadPlugins()
 
   await connect(sock => {
     registerSocket(sock, {
       id: 'principal',
       isPrincipal: true,
       isSubBot: false
-    });
-  });
+    })
+  })
 }
 
 startBot().catch(error => {
-  console.error(chalk.red('[START ERROR]'), error);
-});
+  console.error(
+    chalk.red('[START ERROR]'),
+    error.stack || error.message
+  )
+})
