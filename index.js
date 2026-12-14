@@ -134,6 +134,9 @@ async function loadPlugins() {
 
 // Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
+  // Ignorar historial y mensajes antiguos
+  if (update.type !== 'notify') return
+
   const messages = update.messages || []
 
   for (const msg of messages) {
