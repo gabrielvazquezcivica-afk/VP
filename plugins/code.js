@@ -6,11 +6,11 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
     if (!botInfo.isPrincipal) return
 
     // El comando debe utilizarse en privado
-    if (chat.endsWith('@g.us')) {
-        return sock.sendMessage(chat, {
-            text: 'Por seguridad, solicita tu código por privado al VIP BOT principal.'
-        }, { quoted: msg })
-    }
+    if (!chat.endsWith('@g.us')) {
+    return sock.sendMessage(chat, {
+        text: '❌ El comando .code solamente puede utilizarse desde un grupo.'
+    }, { quoted: msg })
+}
 
     // Obtener automáticamente el número del usuario
     const possibleJids = [
