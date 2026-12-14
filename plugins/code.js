@@ -67,9 +67,11 @@ async function startSubBot(phone, onSocket) {
     let reconnecting = false
     let restartCount = 0
     let timer = null
+    let credsSavePromise = Promise.resolve()
+    let codeSettled = false
+
     let resolveCode
     let rejectCode
-    let codeSettled = false
 
     const codePromise = new Promise((resolve, reject) => {
         resolveCode = resolve
@@ -97,7 +99,10 @@ async function startSubBot(phone, onSocket) {
 
             console.log(`[VIP BOT] Sesión eliminada: ${id}`)
         } catch (error) {
-            console.error(`[VIP BOT] Error eliminando sesión:`, error)
+            console.error(
+                `[VIP BOT] Error eliminando sesión ${id}:`,
+                error.message
+            )
         }
     }
 
@@ -122,8 +127,26 @@ async function startSubBot(phone, onSocket) {
             } catch {}
         }
 
-        if (deleteSession) removeSession()
+        // Esperar a que terminen los guardados pendientes.
+        await sleep(500)
+        await credsSavePromise
+
+        if (deleteSession) {
+            removeSession()
+        }
     }
+
+    timer = setTimeout(async () => {
+        if (connected || stopped) return
+
+        rejectPairing(
+            new Error(
+                'Tiempo agotado. No se completó la vinculación y la sesión será eliminada.'
+            )
+        )
+
+        await cleanup(true)
+    }, PAIRING_TIMEOUT)
 
     async function restartSocket(reason) {
         if (stopped || reconnecting) return
@@ -132,12 +155,12 @@ async function startSubBot(phone, onSocket) {
         restartCount++
 
         console.log(
-            `[VIP BOT] Reiniciando subbot ${id}. Motivo: ${reason}. Intento: ${restartCount}`
+            `[VIP BOT] Reiniciando ${id}. Motivo: ${reason}. Intento: ${restartCount}`
         )
 
         if (restartCount > MAX_RESTARTS) {
             rejectPairing(
-                new Error('Se superó el límite de reinicios. Intenta nuevamente.')
+                new Error('Se superó el límite de reinicios. La sesión pendiente será eliminada.')
             )
 
             await cleanup(true)
@@ -164,16 +187,6 @@ async function startSubBot(phone, onSocket) {
         createSocket()
     }
 
-    timer = setTimeout(async () => {
-        if (connected || stopped) return
-
-        rejectPairing(
-            new Error('Tiempo agotado. La vinculación no se completó. Solicita otro código.')
-        )
-
-        await cleanup(true)
-    }, PAIRING_TIMEOUT)
-
     function createSocket() {
         if (stopped) return
 
@@ -199,7 +212,18 @@ async function startSubBot(phone, onSocket) {
 
         onSocket?.(currentSocket, id)
 
-        currentSocket.ev.on('creds.update', saveCreds)
+        currentSocket.ev.on('creds.update', () => {
+            if (stopped) return
+
+            credsSavePromise = credsSavePromise
+                .then(() => saveCreds())
+                .catch(error => {
+                    console.error(
+                        `[VIP BOT] Error guardando credenciales ${id}:`,
+                        error.message
+                    )
+                })
+        })
 
         currentSocket.ev.on('connection.update', async ({
             connection,
@@ -209,10 +233,12 @@ async function startSubBot(phone, onSocket) {
             if (stopped || socket !== currentSocket) return
 
             if (connection) {
-                console.log(`[VIP BOT SUB ${id}] Estado: ${connection}`)
+                console.log(
+                    `[VIP BOT SUB ${id}] Estado: ${connection}`
+                )
             }
 
-            // CUENTA CONECTADA
+            // CONEXIÓN EXITOSA
             if (connection === 'open') {
                 connected = true
                 restartCount = 0
@@ -231,7 +257,7 @@ async function startSubBot(phone, onSocket) {
                 return
             }
 
-            // GENERAR CÓDIGO
+            // SOLICITAR CÓDIGO
             if (qr && !codeRequested && !connected) {
                 codeRequested = true
 
@@ -240,16 +266,19 @@ async function startSubBot(phone, onSocket) {
 
                     if (stopped || socket !== currentSocket) return
 
-                    let code = await currentSocket.requestPairingCode(id)
+                    const rawCode =
+                        await currentSocket.requestPairingCode(id)
 
-                    code = String(code)
+                    const code = String(rawCode)
                         .match(/.{1,4}/g)
-                        ?.join('-') || code
+                        ?.join('-') || rawCode
 
                     bot.code = code
                     bot.status = 'waiting'
 
-                    console.log(`[VIP BOT] Código generado para: ${id}`)
+                    console.log(
+                        `[VIP BOT] Código generado para: ${id}`
+                    )
 
                     resolvePairing({
                         id,
@@ -258,8 +287,26 @@ async function startSubBot(phone, onSocket) {
                     })
 
                 } catch (error) {
-                    rejectPairing(error)
+                    const message = String(
+                        error?.message || error
+                    )
+
+                    console.error(
+                        `[VIP BOT] Error solicitando código ${id}:`,
+                        message
+                    )
+
+                    rejectPairing(
+                        new Error(
+                            message.includes('rate-overlimit') ||
+                            error?.data === 429
+                                ? 'WhatsApp limitó temporalmente las solicitudes. La sesión pendiente será eliminada.'
+                                : `No se pudo solicitar el código: ${message}`
+                        )
+                    )
+
                     await cleanup(true)
+                    return
                 }
             }
 
@@ -272,27 +319,27 @@ async function startSubBot(phone, onSocket) {
                     `[VIP BOT SUB ${id}] Conexión cerrada. Código: ${reason ?? 'desconocido'}`
                 )
 
-                // 515: REINICIO SOLICITADO POR WHATSAPP
+                // 515: REINICIO SOLICITADO
                 if (reason === 515) {
                     await restartSocket('515 - restartRequired')
                     return
                 }
 
-                // SESIÓN CERRADA DEFINITIVAMENTE
+                // SESIÓN CERRADA POR WHATSAPP
                 if (reason === DisconnectReason.loggedOut) {
                     rejectPairing(
-                        new Error('La sesión fue cerrada por WhatsApp.')
+                        new Error('WhatsApp cerró la sesión.')
                     )
 
                     await cleanup(true)
                     return
                 }
 
-                // OTRO CIERRE ANTES DE VINCULAR
+                // NO SE COMPLETÓ LA VINCULACIÓN
                 if (!connected) {
                     rejectPairing(
                         new Error(
-                            `La conexión fue cerrada (${reason ?? 'desconocido'}).`
+                            `La vinculación fue cerrada (${reason ?? 'desconocido'}). La sesión será eliminada.`
                         )
                     )
 
@@ -300,8 +347,10 @@ async function startSubBot(phone, onSocket) {
                     return
                 }
 
-                // DESCONEXIÓN TEMPORAL DESPUÉS DE CONECTAR
-                await restartSocket(reason ?? 'desconexión temporal')
+                // DESCONEXIÓN DESPUÉS DE VINCULAR
+                await restartSocket(
+                    reason ?? 'desconexión temporal'
+                )
             }
         })
 
@@ -333,7 +382,7 @@ const handler = async (sock, msg, { botInfo }) => {
         }).catch(() => {})
     }
 
-    if (!chat.endsWith('@g.us')) {
+    if (!chat?.endsWith('@g.us')) {
         await react('❌')
 
         return sock.sendMessage(chat, {
