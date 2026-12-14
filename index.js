@@ -269,6 +269,7 @@ function registerSocket(sock, botInfo = {}) {
 // Disponible para plugins y subbots
 globalThis.registerSocket = registerSocket
 
+
 // Registrar subbots restaurados
 function registerSubBot(subSock, id) {
   registerSocket(subSock, {
@@ -278,7 +279,9 @@ function registerSubBot(subSock, id) {
   })
 }
 
- // 1. Cargar todos los plugins
+// Iniciar VIP BOT
+async function startBot() {
+  // 1. Cargar plugins
   await loadPlugins()
 
   // 2. Restaurar sesiones de subbots
