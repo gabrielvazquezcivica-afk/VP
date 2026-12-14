@@ -127,7 +127,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         newSocket.ev.on('creds.update', saveCreds)
 
         newSocket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-            if (finished && !connected) return
+            
 
             if (connection === 'open') {
                 connected = true
