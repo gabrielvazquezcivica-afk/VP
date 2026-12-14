@@ -131,20 +131,19 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         }
 
         const newSocket = makeWASocket({
-            version,
-            logger,
-            auth: {
-                creds: state.creds,
-                keys: makeCacheableSignalKeyStore(
-                    state.keys,
-                    logger
-                )
-            },
-            printQRInTerminal: false,
-            browser: ['Ubuntu', 'Chrome', '20.0.04'],
-            markOnlineOnConnect: true,
-            syncFullHistory: false
-        })
+    version,
+    logger,
+    auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(
+            state.keys,
+            logger
+        )
+    },
+    printQRInTerminal: false,
+    markOnlineOnConnect: true,
+    syncFullHistory: false
+})
 
         sock = newSocket
         bot.socket = newSocket
