@@ -141,6 +141,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 )
             },
             printQRInTerminal: false,
+            browser: ['Ubuntu', 'Chrome', '20.0.04'],
             markOnlineOnConnect: true,
             syncFullHistory: false
         })
