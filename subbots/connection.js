@@ -17,17 +17,14 @@ const SESSION_DIR = path.resolve('./sessions/subs')
 export const subBots = new Map()
 const pendingBots = new Map()
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-
-export function normalizePhone(phone) {
-    return String(phone || '').replace(/\D/g, '')
-}
+const normalizePhone = phone =>
+    String(phone || '').replace(/\D/g, '')
 
 export async function connectSubBot(phone, onSocket = () => {}) {
     const id = normalizePhone(phone)
 
     if (id.length < 8 || id.length > 15) {
-        throw new Error('Número inválido. Incluye el código del país.')
+        throw new Error('Número de teléfono inválido.')
     }
 
     if (subBots.has(id) || pendingBots.has(id)) {
@@ -37,14 +34,6 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     fs.mkdirSync(SESSION_DIR, { recursive: true })
 
     const sessionPath = path.join(SESSION_DIR, id)
-
-    const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
-
-    if (state.creds.registered) {
-        throw new Error('Este número ya tiene una sesión registrada. No necesita otro código.')
-    }
-
-    const { version } = await fetchLatestBaileysVersion()
 
     const bot = {
         id,
@@ -56,12 +45,13 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     pendingBots.set(id, bot)
 
-    let socket
-    let finished = false
+    let socket = null
     let connected = false
+    let finished = false
     let reconnecting = false
-    let reconnectTimer
-    let timeout
+    let reconnectTimer = null
+    let timeout = null
+    let codeRequested = false
 
     let resolveResult
     let rejectResult
@@ -73,6 +63,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     const finish = (error, result) => {
         if (finished) return
+
         finished = true
         clearTimeout(timeout)
 
@@ -80,7 +71,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         else resolveResult(result)
     }
 
-    const cleanup = async removeSession => {
+    const cleanup = async (removeSession = false) => {
         clearTimeout(timeout)
         clearTimeout(reconnectTimer)
 
@@ -100,10 +91,21 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 recursive: true,
                 force: true
             })
+
+            console.log(`[VIP BOT] Sesión eliminada: ${id}`)
         }
     }
 
     async function createSocket() {
+        const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
+        const { version } = await fetchLatestBaileysVersion()
+
+        if (finished && !connected) return
+
+        if (state.creds.registered && !connected) {
+            throw new Error('La sesión ya aparece registrada. Se eliminará para iniciar una vinculación nueva.')
+        }
+
         const newSocket = makeWASocket({
             version,
             logger,
@@ -127,11 +129,11 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         newSocket.ev.on('creds.update', saveCreds)
 
         newSocket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-            
-
             if (connection === 'open') {
                 connected = true
                 reconnecting = false
+
+                clearTimeout(timeout)
 
                 bot.status = 'connected'
                 bot.socket = newSocket
@@ -150,9 +152,11 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 console.log(`[VIP BOT] Sub bot conectado: ${id}`)
             }
 
-            if (qr && !state.creds.registered && !bot.code) {
+            if (qr && !state.creds.registered && !codeRequested && !connected) {
+                codeRequested = true
+
                 try {
-                    await sleep(1500)
+                    await new Promise(resolve => setTimeout(resolve, 1500))
 
                     if (socket !== newSocket || connected) return
 
@@ -167,10 +171,10 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                         socket: newSocket
                     })
 
-                    console.log(`[VIP BOT] Código generado: ${id}`)
+                    console.log(`[VIP BOT] Código generado para: ${id}`)
                 } catch (error) {
-                    await cleanup(false)
                     finish(error)
+                    await cleanup(true)
                 }
             }
 
@@ -184,8 +188,8 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 }
 
                 if (!connected) {
-                    await cleanup(false)
-                    finish(new Error(`Conexión cerrada antes de vincular. Código: ${reason || 'desconocido'}`))
+                    finish(new Error(`No se pudo vincular. Código: ${reason || 'desconocido'}`))
+                    await cleanup(true)
                     return
                 }
 
@@ -212,16 +216,21 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     timeout = setTimeout(async () => {
         if (!connected) {
-            await cleanup(false)
-            finish(new Error('Tiempo agotado al generar el código.'))
+            finish(new Error('Tiempo agotado. La sesión no fue vinculada.'))
+            await cleanup(true)
         }
     }, 60000)
 
     try {
         await createSocket()
         return await resultPromise
+
     } catch (error) {
-        if (!connected) await cleanup(false)
+        if (!connected) {
+            finish(error)
+            await cleanup(true)
+        }
+
         throw error
     }
 }
