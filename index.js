@@ -5,7 +5,7 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   jidDecode,
   DisconnectReason
-} from 'baileys';
+} from '@whiskeysockets/baileys';
 
 import pino from "pino";
 import qrcode from "qrcode-terminal";
