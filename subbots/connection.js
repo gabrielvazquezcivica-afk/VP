@@ -11,11 +11,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const logger = pino({ level: 'silent' })
-
 const SESSION_DIR = path.resolve('./sessions/subs')
-const PAIRING_TIMEOUT = 60000
 
 export const subBots = new Map()
+
 const pendingBots = new Map()
 
 const normalizePhone = phone =>
@@ -32,9 +31,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     }
 
     if (subBots.has(id) || pendingBots.has(id)) {
-        throw new Error(
-            'Este número ya está conectado o tiene una vinculación pendiente.'
-        )
+        throw new Error('Este número ya está conectado o tiene una vinculación pendiente.')
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true })
@@ -53,16 +50,15 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     let socket = null
     let connected = false
-    let settled = false
-    let stopped = false
     let reconnecting = false
-    let codeRequested = false
-
-    let timeout = null
     let reconnectTimer = null
+    let timeout = null
+    let stopped = false
+    let codeRequested = false
 
     let resolveResult
     let rejectResult
+    let settled = false
 
     const resultPromise = new Promise((resolve, reject) => {
         resolveResult = resolve
@@ -71,14 +67,12 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     function resolveOnce(result) {
         if (settled) return
-
         settled = true
         resolveResult(result)
     }
 
     function rejectOnce(error) {
         if (settled) return
-
         settled = true
         rejectResult(error)
     }
@@ -94,8 +88,8 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         pendingBots.delete(id)
         subBots.delete(id)
 
-        bot.status = 'disconnected'
         bot.socket = null
+        bot.status = 'disconnected'
 
         const oldSocket = socket
         socket = null
@@ -127,7 +121,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
         if (stopped) return null
 
-        const newSocket = makeWASocket({
+        socket = makeWASocket({
             version,
             logger,
             auth: {
@@ -142,20 +136,28 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             syncFullHistory: false
         })
 
-        socket = newSocket
-        bot.socket = newSocket
+        const currentSocket = socket
+
+        bot.socket = currentSocket
         bot.status = connected ? 'reconnecting' : 'connecting'
 
-        onSocket(newSocket, id)
+        onSocket(currentSocket, id)
 
-        newSocket.ev.on('creds.update', saveCreds)
+        currentSocket.ev.on('creds.update', saveCreds)
 
-        newSocket.ev.on('connection.update', async ({
+        currentSocket.ev.on('connection.update', async ({
             connection,
             lastDisconnect
         }) => {
-            if (stopped || socket !== newSocket) return
+            if (stopped || socket !== currentSocket) return
 
+            if (connection) {
+                console.log(
+                    `[VIP BOT SUB ${id}] Estado: ${connection}`
+                )
+            }
+
+            // CONECTADO
             if (connection === 'open') {
                 connected = true
                 reconnecting = false
@@ -163,7 +165,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 clearTimeout(timeout)
 
                 bot.status = 'connected'
-                bot.socket = newSocket
+                bot.socket = currentSocket
                 bot.code = null
 
                 pendingBots.delete(id)
@@ -173,119 +175,127 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                     id,
                     code: null,
                     status: 'connected',
-                    socket: newSocket
+                    socket: currentSocket
                 })
 
-                console.log(
-                    `[VIP BOT] Sub bot conectado: ${id}`
-                )
+                console.log(`[VIP BOT] Sub bot conectado: ${id}`)
             }
 
+            // DESCONECTADO
             if (connection === 'close') {
                 const reason =
                     lastDisconnect?.error?.output?.statusCode
 
+                console.log(
+                    `[VIP BOT SUB ${id}] Conexión cerrada. Código: ${reason ?? 'desconocido'}`
+                )
+
                 bot.socket = null
 
+                // Sesión cerrada desde WhatsApp
                 if (reason === DisconnectReason.loggedOut) {
                     rejectOnce(
-                        new Error('La sesión fue desvinculada.')
+                        new Error('La sesión fue cerrada desde WhatsApp.')
                     )
 
                     await cleanup(true)
                     return
                 }
 
-                // Si todavía no se vinculó, cancelar la sesión.
-                if (!connected) {
-                    rejectOnce(
-                        new Error(
-                            `No se pudo vincular. Código: ${reason || 'desconocido'}`
-                        )
-                    )
+                // Si ya estaba conectado, reconectar.
+                if (connected) {
+                    bot.status = 'reconnecting'
 
-                    await cleanup(true)
+                    if (!reconnecting) {
+                        reconnecting = true
+
+                        reconnectTimer = setTimeout(async () => {
+                            reconnectTimer = null
+                            reconnecting = false
+
+                            try {
+                                await createSocket()
+                            } catch (error) {
+                                console.error(
+                                    `[VIP BOT] Error reconectando ${id}:`,
+                                    error
+                                )
+                            }
+                        }, 3000)
+                    }
+
                     return
                 }
 
-                // Si ya estaba conectado, intentar reconectar.
-                bot.status = 'reconnecting'
+                // Durante la vinculación no eliminar inmediatamente
+                // la sesión por un cierre temporal.
+                bot.status = 'waiting'
+
+                console.log(
+                    `[VIP BOT] Esperando reconexión de vinculación: ${id}`
+                )
 
                 if (!reconnecting) {
                     reconnecting = true
 
                     reconnectTimer = setTimeout(async () => {
                         reconnectTimer = null
-
-                        if (stopped) return
+                        reconnecting = false
 
                         try {
                             await createSocket()
                         } catch (error) {
                             console.error(
-                                `[VIP BOT] Error reconectando ${id}:`,
+                                `[VIP BOT] Error reconectando vinculación ${id}:`,
                                 error
                             )
-
-                            reconnecting = false
                         }
                     }, 3000)
                 }
             }
         })
 
-        return {
-            socket: newSocket,
-            registered: state.creds.registered
-        }
+        return currentSocket
     }
 
-    // El temporizador permanece activo incluso después
-    // de entregar el código. Se cancela al conectar.
+    // Tiempo máximo para completar la vinculación.
     timeout = setTimeout(async () => {
         if (connected || stopped) return
 
         rejectOnce(
-            new Error(
-                'Tiempo agotado. La cuenta no fue vinculada en 60 segundos.'
-            )
+            new Error('Tiempo agotado. La cuenta no fue vinculada.')
         )
 
         await cleanup(true)
-    }, PAIRING_TIMEOUT)
+    }, 180000)
 
     try {
-        const connection = await createSocket()
+        // MISMO PROCEDIMIENTO QUE EL PRINCIPAL
+        const currentSocket = await createSocket()
 
-        if (!connection || stopped) {
-            throw new Error('No se pudo iniciar la conexión.')
+        if (!currentSocket || stopped) {
+            throw new Error('No se pudo iniciar el sub bot.')
         }
 
-        // Evitar borrar una sesión que ya estaba registrada.
-        if (connection.registered) {
+        const { state } = await useMultiFileAuthState(sessionPath)
+
+        if (state.creds.registered) {
             throw new Error(
-                'Este número ya tiene una sesión registrada. No se generará otro código.'
+                'Esta sesión ya está registrada. No se solicitará otro código.'
             )
         }
 
-        // Mismo proceso que utiliza la conexión principal.
+        console.log(
+            `[VIP BOT] Solicitando código para: ${id}`
+        )
+
         await sleep(3000)
 
-        if (stopped || connected || socket !== connection.socket) {
-            return await resultPromise
+        if (stopped || socket !== currentSocket) {
+            throw new Error('La conexión cambió antes de solicitar el código.')
         }
 
-        if (codeRequested) {
-            throw new Error('El código ya fue solicitado.')
-        }
-
-        codeRequested = true
-
-        const code = await connection.socket.requestPairingCode(id)
-
-        if (stopped || connected || socket !== connection.socket) {
-            return await resultPromise
-        }
+        const code = await currentSocket.requestPairingCode(id)
 
         bot.code = code
         bot.status = 'waiting'
@@ -298,7 +308,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             id,
             code,
             status: 'waiting',
-            socket: connection.socket
+            socket: currentSocket
         })
 
         return await resultPromise
