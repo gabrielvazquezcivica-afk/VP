@@ -48,7 +48,7 @@ const handler = async (sock, msg, { chat, sender, isGroup }) => {
         )
 
         if (!botIsAdmin) {
-            await react('❌')
+            await react('🔮')
             return
         }
 
