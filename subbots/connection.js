@@ -1,10 +1,10 @@
 
 import makeWASocket, {
-    Browsers,
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
-    makeCacheableSignalKeyStore
+    makeCacheableSignalKeyStore,
+    Browsers
 } from '@whiskeysockets/baileys'
 
 import pino from 'pino'
@@ -12,29 +12,39 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const logger = pino({ level: 'silent' })
-
 const SESSION_DIR = path.resolve('./sessions/subs')
 
 export const subBots = new Map()
-
 const pendingBots = new Map()
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+export function normalizePhone(phone) {
+    return String(phone || '').replace(/\D/g, '')
+}
+
 export async function connectSubBot(phone, onSocket = () => {}) {
-    const id = String(phone).replace(/\D/g, '')
+    const id = normalizePhone(phone)
 
     if (id.length < 8 || id.length > 15) {
-        throw new Error('Número de teléfono inválido')
+        throw new Error('Número inválido. Incluye el código del país.')
     }
 
     if (subBots.has(id) || pendingBots.has(id)) {
-        throw new Error('Este número ya está conectado o intentando conectarse')
+        throw new Error('Este número ya está conectado o tiene una vinculación pendiente.')
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true })
 
     const sessionPath = path.join(SESSION_DIR, id)
+
+    const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
+
+    if (state.creds.registered) {
+        throw new Error('Este número ya tiene una sesión registrada. No necesita otro código.')
+    }
+
+    const { version } = await fetchLatestBaileysVersion()
 
     const bot = {
         id,
@@ -46,42 +56,54 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     pendingBots.set(id, bot)
 
-    let socket = null
-    let reconnectTimer = null
+    let socket
+    let finished = false
+    let connected = false
     let reconnecting = false
-    let everConnected = false
-    let closing = false
-    let codeRequested = false
-    let resolveCode
-    let rejectCode
+    let reconnectTimer
+    let timeout
 
-    const codePromise = new Promise((resolve, reject) => {
-        resolveCode = resolve
-        rejectCode = reject
+    let resolveResult
+    let rejectResult
+
+    const resultPromise = new Promise((resolve, reject) => {
+        resolveResult = resolve
+        rejectResult = reject
     })
 
-    const codeTimeout = setTimeout(() => {
-        if (!codeRequested && !everConnected) {
-            rejectCode(new Error('No se recibió el evento de vinculación'))
-        }
-    }, 60000)
+    const finish = (error, result) => {
+        if (finished) return
+        finished = true
+        clearTimeout(timeout)
 
-    const finishCode = code => {
-        clearTimeout(codeTimeout)
-        resolveCode(code)
+        if (error) rejectResult(error)
+        else resolveResult(result)
     }
 
-    const failCode = error => {
-        clearTimeout(codeTimeout)
-        rejectCode(error)
+    const cleanup = async removeSession => {
+        clearTimeout(timeout)
+        clearTimeout(reconnectTimer)
+
+        pendingBots.delete(id)
+        subBots.delete(id)
+
+        bot.socket = null
+
+        if (socket) {
+            try {
+                socket.end()
+            } catch {}
+        }
+
+        if (removeSession) {
+            fs.rmSync(sessionPath, {
+                recursive: true,
+                force: true
+            })
+        }
     }
 
     async function createSocket() {
-        const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
-        const { version } = await fetchLatestBaileysVersion()
-
-        if (closing) return
-
         const newSocket = makeWASocket({
             version,
             logger,
@@ -89,8 +111,8 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 creds: state.creds,
                 keys: makeCacheableSignalKeyStore(state.keys, logger)
             },
-            printQRInTerminal: false,
             browser: Browsers.windows('Chrome'),
+            printQRInTerminal: false,
             markOnlineOnConnect: true,
             syncFullHistory: false,
             keepAliveIntervalMs: 30000
@@ -98,21 +120,17 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
         socket = newSocket
         bot.socket = newSocket
-        bot.status = 'connecting'
+        bot.status = connected ? 'reconnecting' : 'connecting'
 
         onSocket(newSocket, id)
 
         newSocket.ev.on('creds.update', saveCreds)
 
         newSocket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-            if (closing) return
-
-            if (connection === 'connecting') {
-                bot.status = 'connecting'
-            }
+            if (finished && !connected) return
 
             if (connection === 'open') {
-                everConnected = true
+                connected = true
                 reconnecting = false
 
                 bot.status = 'connected'
@@ -122,75 +140,64 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 pendingBots.delete(id)
                 subBots.set(id, bot)
 
-                finishCode(null)
+                finish(null, {
+                    id,
+                    code: null,
+                    status: 'connected',
+                    socket: newSocket
+                })
 
                 console.log(`[VIP BOT] Sub bot conectado: ${id}`)
             }
 
-            // Solicitar el código cuando Baileys emita el QR
-            if (qr && !state.creds.registered && !codeRequested) {
-                codeRequested = true
-
+            if (qr && !state.creds.registered && !bot.code) {
                 try {
+                    await sleep(1500)
+
+                    if (socket !== newSocket || connected) return
+
                     const code = await newSocket.requestPairingCode(id)
 
                     bot.code = code
-                    finishCode(code)
 
-                    console.log(`[VIP BOT] Código de vinculación generado para: ${id}`)
+                    finish(null, {
+                        id,
+                        code,
+                        status: 'waiting',
+                        socket: newSocket
+                    })
+
+                    console.log(`[VIP BOT] Código generado: ${id}`)
                 } catch (error) {
-                    failCode(error)
-                    console.error(`[VIP BOT] Error solicitando código:`, error)
+                    await cleanup(false)
+                    finish(error)
                 }
             }
 
             if (connection === 'close') {
                 const reason = lastDisconnect?.error?.output?.statusCode
 
-                if (bot.socket === newSocket) {
-                    bot.socket = null
-                }
-
-                if (socket === newSocket) {
-                    socket = null
-                }
-
                 if (reason === DisconnectReason.loggedOut) {
-                    closing = true
-                    bot.status = 'loggedOut'
-
-                    pendingBots.delete(id)
-                    subBots.delete(id)
-
-                    failCode(new Error('La sesión fue desvinculada'))
-
-                    fs.rmSync(sessionPath, {
-                        recursive: true,
-                        force: true
-                    })
-
-                    console.log(`[VIP BOT] Sesión desvinculada: ${id}`)
+                    await cleanup(true)
+                    finish(new Error('La sesión fue desvinculada.'))
                     return
                 }
 
-                // Si todavía no se vinculó, informar el error sin borrar la sesión
-                if (!everConnected) {
-                    bot.status = 'error'
-                    pendingBots.delete(id)
-                    failCode(new Error(`Conexión cerrada antes de vincular. Código: ${reason || 'desconocido'}`))
+                if (!connected) {
+                    await cleanup(false)
+                    finish(new Error(`Conexión cerrada antes de vincular. Código: ${reason || 'desconocido'}`))
                     return
                 }
 
                 bot.status = 'reconnecting'
+                bot.socket = null
 
                 if (!reconnecting) {
                     reconnecting = true
 
-                    clearTimeout(reconnectTimer)
-
                     reconnectTimer = setTimeout(async () => {
                         try {
-                            if (!closing) await createSocket()
+                            await createSocket()
                         } catch (error) {
                             console.error(`[VIP BOT] Error reconectando ${id}:`, error)
                             reconnecting = false
@@ -203,40 +210,18 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         return newSocket
     }
 
+    timeout = setTimeout(async () => {
+        if (!connected) {
+            await cleanup(false)
+            finish(new Error('Tiempo agotado al generar el código.'))
+        }
+    }, 60000)
+
     try {
         await createSocket()
-
-        // Si ya tenía una sesión registrada, no necesita código
-        if (socket?.user) {
-            finishCode(null)
-        }
-
-        const code = await codePromise
-
-        return {
-            id,
-            code,
-            status: bot.status,
-            socket
-        }
-
+        return await resultPromise
     } catch (error) {
-        closing = true
-        clearTimeout(codeTimeout)
-        clearTimeout(reconnectTimer)
-
-        pendingBots.delete(id)
-
-        if (!everConnected) {
-            bot.status = 'error'
-        }
-
-        if (socket) {
-            try {
-                socket.end(error)
-            } catch {}
-        }
-
+        if (!connected) await cleanup(false)
         throw error
     }
 }
@@ -250,6 +235,5 @@ export function getSubBots() {
 }
 
 export function getSubBot(phone) {
-    const id = String(phone).replace(/\D/g, '')
-    return subBots.get(id) || null
+    return subBots.get(normalizePhone(phone)) || null
 }
