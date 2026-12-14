@@ -1,7 +1,3 @@
-
-import handler from '#handler';
-import events from '#events';
-
 import makeWASocket, {
   Browsers,
   makeCacheableSignalKeyStore,
