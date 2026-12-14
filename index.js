@@ -134,7 +134,8 @@ async function handleMessages(sock, update, botInfo = {}) {
   const messages = update.messages || []
 
   for (const msg of messages) {
-    try {
+    try { 
+if (!msg.message) continue
 
       const chat = msg.key.remoteJid
 
