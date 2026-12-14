@@ -6,7 +6,17 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
 
     if (!botInfo?.isPrincipal) return
 
+    const react = async emoji => {
+        await sock.sendMessage(chat, {
+            react: {
+                text: emoji,
+                key: msg.key
+            }
+        }).catch(() => {})
+    }
+
     if (!chat.endsWith('@g.us')) {
+        await react('❌')
         return sock.sendMessage(chat, {
             text: '❌ Este comando solamente puede utilizarse desde un grupo.'
         }, { quoted: msg })
@@ -23,18 +33,22 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
     const phone = normalizePhone(args.join(''))
 
     if (!phone || phone.length < 8 || phone.length > 15) {
+        await react('❌')
         return sock.sendMessage(chat, {
             text: '❌ Número inválido.\n\nEjemplo: .code +52 123 456 7890'
         }, { quoted: msg })
     }
 
     if (getSubBot(phone)) {
+        await react('⚠️')
         return sock.sendMessage(chat, {
             text: '⚠️ Ese número ya está conectado como sub bot.'
         }, { quoted: msg })
     }
 
     try {
+        await react('🔎')
+
         const result = await connectSubBot(phone, subSock => {
             globalThis.registerSocket?.(subSock, {
                 id: phone,
@@ -44,12 +58,14 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
         })
 
         if (!result?.code) {
+            await react('❌')
             return sock.sendMessage(chat, {
                 text: '❌ No se pudo generar el código de vinculación.'
             }, { quoted: msg })
         }
 
-        // Primer mensaje: instrucciones
+        await react('⏳')
+
         await sock.sendMessage(chat, {
             text: `╭━━〔 🤖 VIP BOT SUB 〕━━╮
 
@@ -61,7 +77,7 @@ Sigue estos pasos:
 2. Entra en Dispositivos vinculados.
 3. Selecciona Vincular un dispositivo.
 4. Elige Vincular con número de teléfono.
-5. Espera el siguiente mensaje para recibir tu código.
+5. Introduce el código del siguiente mensaje.
 
 📱 Número: ${phone}
 
@@ -70,13 +86,16 @@ Sigue estos pasos:
 ╰━━━━━━━━━━━━━━━━━━━━╯`
         }, { quoted: msg })
 
-        // Segundo mensaje: código
         await sock.sendMessage(chat, {
             text: String(result.code)
         })
 
+        await react('✅')
+
     } catch (error) {
         console.error('[VIP BOT CODE]', error)
+
+        await react('❌')
 
         await sock.sendMessage(chat, {
             text: `❌ No se pudo generar el código.\n\nMotivo: ${error.message}`
