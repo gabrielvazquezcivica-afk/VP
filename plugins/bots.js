@@ -1,39 +1,48 @@
 
-const handler = async (sock, msg, { getSubBots }) => {
-    try {
-        const bots = getSubBots()
+import { getSubBots, getPendingBots } from '../lib/subbots.js'
 
-        if (!bots.length) {
-            return sock.sendMessage(msg.key.remoteJid, {
-                text: 'No hay sub bots registrados actualmente.'
-            }, { quoted: msg })
+const handler = async (sock, msg, { botInfo, chat }) => {
+    if (!botInfo?.isPrincipal) return
+
+    const connected = getSubBots()
+    const pending = getPendingBots()
+
+    let text = `╭━━〔 *VIP BOT - SUBBOTS* 〕━━╮\n\n`
+
+    text += `🟢 Conectados: ${connected.length}\n`
+    text += `🟡 Pendientes: ${pending.length}\n\n`
+
+    if (connected.length) {
+        text += `╭─〔 *CONECTADOS* 〕\n`
+
+        for (const bot of connected) {
+            text += `│ 📱 ${bot.id}\n`
+            text += `│ Estado: ${bot.status}\n`
         }
 
-        let texto = `╭━━〔 🤖 VIP BOT - SUB BOTS 〕━━╮\n\n`
-
-        bots.forEach((bot, index) => {
-            texto += `✦ Bot ${index + 1}\n`
-            texto += `├ Número: ${bot.id}\n`
-            texto += `└ Estado: ${bot.status}\n\n`
-        })
-
-        texto += `╰━━━━━━━━━━━━━━━━━━━━╯`
-
-        await sock.sendMessage(msg.key.remoteJid, {
-            text: texto
-        }, { quoted: msg })
-
-    } catch (error) {
-        console.error('Error consultando sub bots:', error)
-
-        await sock.sendMessage(msg.key.remoteJid, {
-            text: 'Ocurrió un error al consultar los sub bots.'
-        }, { quoted: msg })
+        text += `╰━━━━━━━━━━━━━━\n\n`
     }
+
+    if (pending.length) {
+        text += `╭─〔 *PENDIENTES* 〕\n`
+
+        for (const bot of pending) {
+            text += `│ 📱 ${bot.id}\n`
+            text += `│ Estado: ${bot.status}\n`
+        }
+
+        text += `╰━━━━━━━━━━━━━━\n`
+    }
+
+    if (!connected.length && !pending.length) {
+        text += 'No hay subbots registrados.'
+    }
+
+    await sock.sendMessage(chat, { text }, { quoted: msg })
 }
 
-handler.command = ['bots']
+handler.command = ['bots', 'subbots']
 handler.help = ['bots']
-handler.tags = ['owner']
+handler.tags = ['subbots']
 
 export default handler
