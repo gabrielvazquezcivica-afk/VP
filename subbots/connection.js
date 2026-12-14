@@ -3,8 +3,7 @@ import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
-    makeCacheableSignalKeyStore,
-    Browsers
+    makeCacheableSignalKeyStore
 } from '@whiskeysockets/baileys'
 
 import pino from 'pino'
@@ -12,13 +11,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const logger = pino({ level: 'silent' })
+
 const SESSION_DIR = path.resolve('./sessions/subs')
+const PAIRING_TIMEOUT = 60000
 
 export const subBots = new Map()
 const pendingBots = new Map()
 
 const normalizePhone = phone =>
     String(phone || '').replace(/\D/g, '')
+
+const sleep = ms =>
+    new Promise(resolve => setTimeout(resolve, ms))
 
 export async function connectSubBot(phone, onSocket = () => {}) {
     const id = normalizePhone(phone)
@@ -28,7 +32,9 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     }
 
     if (subBots.has(id) || pendingBots.has(id)) {
-        throw new Error('Este número ya está conectado o tiene una vinculación pendiente.')
+        throw new Error(
+            'Este número ya está conectado o tiene una vinculación pendiente.'
+        )
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true })
@@ -47,11 +53,13 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     let socket = null
     let connected = false
-    let finished = false
+    let settled = false
+    let stopped = false
     let reconnecting = false
-    let reconnectTimer = null
-    let timeout = null
     let codeRequested = false
+
+    let timeout = null
+    let reconnectTimer = null
 
     let resolveResult
     let rejectResult
@@ -61,28 +69,40 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         rejectResult = reject
     })
 
-    const finish = (error, result) => {
-        if (finished) return
+    function resolveOnce(result) {
+        if (settled) return
 
-        finished = true
-        clearTimeout(timeout)
-
-        if (error) rejectResult(error)
-        else resolveResult(result)
+        settled = true
+        resolveResult(result)
     }
 
-    const cleanup = async (removeSession = false) => {
+    function rejectOnce(error) {
+        if (settled) return
+
+        settled = true
+        rejectResult(error)
+    }
+
+    async function cleanup(removeSession = false) {
+        if (stopped) return
+
+        stopped = true
+
         clearTimeout(timeout)
         clearTimeout(reconnectTimer)
 
         pendingBots.delete(id)
         subBots.delete(id)
 
+        bot.status = 'disconnected'
         bot.socket = null
 
-        if (socket) {
+        const oldSocket = socket
+        socket = null
+
+        if (oldSocket) {
             try {
-                socket.end()
+                oldSocket.end()
             } catch {}
         }
 
@@ -97,27 +117,29 @@ export async function connectSubBot(phone, onSocket = () => {}) {
     }
 
     async function createSocket() {
-        const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
-        const { version } = await fetchLatestBaileysVersion()
+        if (stopped) return null
 
-        if (finished && !connected) return
+        const { state, saveCreds } =
+            await useMultiFileAuthState(sessionPath)
 
-        if (state.creds.registered && !connected) {
-            throw new Error('La sesión ya aparece registrada. Se eliminará para iniciar una vinculación nueva.')
-        }
+        const { version } =
+            await fetchLatestBaileysVersion()
+
+        if (stopped) return null
 
         const newSocket = makeWASocket({
             version,
             logger,
             auth: {
                 creds: state.creds,
-                keys: makeCacheableSignalKeyStore(state.keys, logger)
+                keys: makeCacheableSignalKeyStore(
+                    state.keys,
+                    logger
+                )
             },
-            browser: Browsers.windows('Chrome'),
             printQRInTerminal: false,
             markOnlineOnConnect: true,
-            syncFullHistory: false,
-            keepAliveIntervalMs: 30000
+            syncFullHistory: false
         })
 
         socket = newSocket
@@ -128,7 +150,12 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
         newSocket.ev.on('creds.update', saveCreds)
 
-        newSocket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+        newSocket.ev.on('connection.update', async ({
+            connection,
+            lastDisconnect
+        }) => {
+            if (stopped || socket !== newSocket) return
+
             if (connection === 'open') {
                 connected = true
                 reconnecting = false
@@ -142,68 +169,64 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 pendingBots.delete(id)
                 subBots.set(id, bot)
 
-                finish(null, {
+                resolveOnce({
                     id,
                     code: null,
                     status: 'connected',
                     socket: newSocket
                 })
 
-                console.log(`[VIP BOT] Sub bot conectado: ${id}`)
-            }
-
-            if (qr && !state.creds.registered && !codeRequested && !connected) {
-                codeRequested = true
-
-                try {
-                    await new Promise(resolve => setTimeout(resolve, 1500))
-
-                    if (socket !== newSocket || connected) return
-
-                    const code = await newSocket.requestPairingCode(id)
-
-                    bot.code = code
-
-                    finish(null, {
-                        id,
-                        code,
-                        status: 'waiting',
-                        socket: newSocket
-                    })
-
-                    console.log(`[VIP BOT] Código generado para: ${id}`)
-                } catch (error) {
-                    finish(error)
-                    await cleanup(true)
-                }
+                console.log(
+                    `[VIP BOT] Sub bot conectado: ${id}`
+                )
             }
 
             if (connection === 'close') {
-                const reason = lastDisconnect?.error?.output?.statusCode
+                const reason =
+                    lastDisconnect?.error?.output?.statusCode
+
+                bot.socket = null
 
                 if (reason === DisconnectReason.loggedOut) {
+                    rejectOnce(
+                        new Error('La sesión fue desvinculada.')
+                    )
+
                     await cleanup(true)
-                    finish(new Error('La sesión fue desvinculada.'))
                     return
                 }
 
+                // Si todavía no se vinculó, cancelar la sesión.
                 if (!connected) {
-                    finish(new Error(`No se pudo vincular. Código: ${reason || 'desconocido'}`))
+                    rejectOnce(
+                        new Error(
+                            `No se pudo vincular. Código: ${reason || 'desconocido'}`
+                        )
+                    )
+
                     await cleanup(true)
                     return
                 }
 
+                // Si ya estaba conectado, intentar reconectar.
                 bot.status = 'reconnecting'
-                bot.socket = null
 
                 if (!reconnecting) {
                     reconnecting = true
 
                     reconnectTimer = setTimeout(async () => {
+                        reconnectTimer = null
+
+                        if (stopped) return
+
                         try {
                             await createSocket()
                         } catch (error) {
-                            console.error(`[VIP BOT] Error reconectando ${id}:`, error)
+                            console.error(
+                                `[VIP BOT] Error reconectando ${id}:`,
+                                error
+                            )
+
                             reconnecting = false
                         }
                     }, 3000)
@@ -211,24 +234,79 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             }
         })
 
-        return newSocket
+        return {
+            socket: newSocket,
+            registered: state.creds.registered
+        }
     }
 
+    // El temporizador permanece activo incluso después
+    // de entregar el código. Se cancela al conectar.
     timeout = setTimeout(async () => {
-        if (!connected) {
-            finish(new Error('Tiempo agotado. La sesión no fue vinculada.'))
-            await cleanup(true)
-        }
-    }, 60000)
+        if (connected || stopped) return
+
+        rejectOnce(
+            new Error(
+                'Tiempo agotado. La cuenta no fue vinculada en 60 segundos.'
+            )
+        )
+
+        await cleanup(true)
+    }, PAIRING_TIMEOUT)
 
     try {
-        await createSocket()
+        const connection = await createSocket()
+
+        if (!connection || stopped) {
+            throw new Error('No se pudo iniciar la conexión.')
+        }
+
+        // Evitar borrar una sesión que ya estaba registrada.
+        if (connection.registered) {
+            throw new Error(
+                'Este número ya tiene una sesión registrada. No se generará otro código.'
+            )
+        }
+
+        // Mismo proceso que utiliza la conexión principal.
+        await sleep(3000)
+
+        if (stopped || connected || socket !== connection.socket) {
+            return await resultPromise
+        }
+
+        if (codeRequested) {
+            throw new Error('El código ya fue solicitado.')
+        }
+
+        codeRequested = true
+
+        const code = await connection.socket.requestPairingCode(id)
+
+        if (stopped || connected || socket !== connection.socket) {
+            return await resultPromise
+        }
+
+        bot.code = code
+        bot.status = 'waiting'
+
+        console.log(
+            `[VIP BOT] Código generado para: ${id}`
+        )
+
+        resolveOnce({
+            id,
+            code,
+            status: 'waiting',
+            socket: connection.socket
+        })
+
         return await resultPromise
 
     } catch (error) {
         if (!connected) {
-            finish(error)
-            await cleanup(true)
+            rejectOnce(error)
+            await cleanup(false)
         }
 
         throw error
