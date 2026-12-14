@@ -16,10 +16,10 @@ const SESSION_DIR = path.resolve('./sessions/subs')
 const sleep = ms =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-// 🤖 SUB BOTS REGISTRADOS EN MEMORIA
+// Sub bots registrados
 export const subBots = new Map()
 
-// 🔌 CREAR CONEXIÓN DE SUB BOT
+// Conectar sub bot
 export async function connectSubBot(phone, onSocket = () => {}) {
     const id = String(phone).replace(/\D/g, '')
 
@@ -31,19 +31,20 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         throw new Error('Este número ya está registrado como sub bot.')
     }
 
+    fs.mkdirSync(SESSION_DIR, { recursive: true })
+
     const sessionPath = path.join(SESSION_DIR, id)
 
     fs.mkdirSync(sessionPath, { recursive: true })
 
     let sock = null
-    let status = 'connecting'
-    let reconnecting = false
     let reconnectTimer = null
-    let registered = false
+    let reconnecting = false
+    let discarding = false
 
     const bot = {
         id,
-        status,
+        status: 'connecting',
         socket: null,
         code: null,
         createdAt: Date.now()
@@ -51,37 +52,41 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     subBots.set(id, bot)
 
-    // 🔄 RECONEXIÓN
-    async function reconnect() {
-        if (reconnecting) return
+    // Programar reconexión
+    function reconnect() {
+        if (reconnecting || discarding) return
 
         reconnecting = true
         bot.status = 'reconnecting'
 
         reconnectTimer = setTimeout(async () => {
             reconnectTimer = null
-            reconnecting = false
 
             try {
                 await createSocket()
             } catch (error) {
                 console.error(
-                    `❌ Error reconectando ${id}:`,
+                    `Error reconectando ${id}:`,
                     error.message
                 )
 
+                reconnecting = false
                 reconnect()
             }
         }, 5000)
     }
 
-    // 🔌 CREAR SOCKET
+    // Crear socket
     async function createSocket() {
         const { state, saveCreds } =
             await useMultiFileAuthState(sessionPath)
 
         const { version } =
             await fetchLatestBaileysVersion()
+
+        if (discarding) {
+            throw new Error('Conexión cancelada.')
+        }
 
         const newSocket = makeWASocket({
             version,
@@ -100,11 +105,17 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         })
 
         sock = newSocket
-
         bot.socket = newSocket
         bot.status = 'connecting'
 
-        onSocket(newSocket, id)
+        try {
+            onSocket(newSocket, id)
+        } catch (error) {
+            console.error(
+                `Error registrando socket ${id}:`,
+                error
+            )
+        }
 
         newSocket.ev.on('creds.update', saveCreds)
 
@@ -112,6 +123,7 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             connection,
             lastDisconnect
         }) => {
+            if (discarding) return
 
             if (connection === 'connecting') {
                 bot.status = 'connecting'
@@ -120,31 +132,49 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             if (connection === 'open') {
                 bot.status = 'connected'
                 reconnecting = false
+                bot.code = null
 
-                console.log(`✅ Sub bot conectado: ${id}`)
+                console.log(`Sub bot conectado: ${id}`)
             }
 
             if (connection === 'close') {
                 const reason =
                     lastDisconnect?.error?.output?.statusCode
 
-                bot.socket = null
-                sock = null
+                if (bot.socket === newSocket) {
+                    bot.socket = null
+                    sock = null
+                }
 
                 console.log(
-                    `❌ Sub bot desconectado: ${id} | Código: ${reason ?? 'desconocido'}`
+                    `Sub bot desconectado: ${id} | Código: ${reason ?? 'desconocido'}`
                 )
 
                 if (reason === DisconnectReason.loggedOut) {
                     bot.status = 'loggedOut'
+                    discarding = true
+
+                    if (reconnectTimer) {
+                        clearTimeout(reconnectTimer)
+                        reconnectTimer = null
+                    }
+
                     subBots.delete(id)
 
-                    await fs.promises.rm(sessionPath, {
-                        recursive: true,
-                        force: true
-                    })
+                    try {
+                        await fs.promises.rm(sessionPath, {
+                            recursive: true,
+                            force: true
+                        })
 
-                    console.log(`🗑️ Sesión inválida eliminada: ${id}`)
+                        console.log(`Sesión desvinculada eliminada: ${id}`)
+                    } catch (error) {
+                        console.error(
+                            `Error eliminando sesión ${id}:`,
+                            error.message
+                        )
+                    }
+
                     return
                 }
 
@@ -152,44 +182,94 @@ export async function connectSubBot(phone, onSocket = () => {}) {
             }
         })
 
-        return { socket: newSocket, state }
+        return {
+            socket: newSocket,
+            state
+        }
     }
 
-    // 🚀 INICIAR CONEXIÓN
+    // Iniciar conexión
     try {
         const { socket, state } = await createSocket()
 
-        registered = state.creds.registered
-
-        // 🔐 GENERAR CÓDIGO
-        if (!registered) {
-            await sleep(3000)
-
-            if (!sock) {
-                throw new Error('La conexión se cerró antes de generar el código.')
+        // Comprobar si ya tiene sesión vinculada
+        if (state.creds.registered) {
+            return {
+                id,
+                code: null,
+                status: bot.status,
+                socket
             }
-
-            const code = await socket.requestPairingCode(id)
-
-            bot.code = code
-
-            console.log(`🔑 Código de sub bot ${id}: ${code}`)
         }
+
+        // Esperar antes de solicitar el código
+        await sleep(3000)
+
+        if (
+            discarding ||
+            sock !== socket ||
+            !bot.socket
+        ) {
+            throw new Error(
+                'La conexión se cerró antes de generar el código.'
+            )
+        }
+
+        // Generar código
+        const code = await socket.requestPairingCode(id)
+
+        bot.code = code
+
+        console.log(`Código de vinculación generado para ${id}`)
 
         return {
             id,
-            code: bot.code,
+            code,
             status: bot.status,
-            socket: sock
+            socket
         }
 
     } catch (error) {
+        discarding = true
+        reconnecting = false
+
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer)
+            reconnectTimer = null
+        }
+
+        bot.status = 'error'
+        bot.socket = null
+
         subBots.delete(id)
+
+        // Cerrar conexión
+        if (sock) {
+            try {
+                sock.end(error)
+            } catch {}
+        }
+
+        // Eliminar sesión por cualquier error inicial
+        try {
+            await fs.promises.rm(sessionPath, {
+                recursive: true,
+                force: true
+            })
+
+            console.log(`Sesión eliminada por error: ${id}`)
+        } catch (deleteError) {
+            console.error(
+                `Error eliminando sesión ${id}:`,
+                deleteError.message
+            )
+        }
+
         throw error
     }
 }
 
-// 📋 CONSULTAR SUB BOTS
+// Consultar todos los sub bots
 export function getSubBots() {
     return [...subBots.values()].map(bot => ({
         id: bot.id,
@@ -198,7 +278,7 @@ export function getSubBots() {
     }))
 }
 
-// 🔎 CONSULTAR UN SUB BOT
+// Consultar un sub bot
 export function getSubBot(phone) {
     const id = String(phone).replace(/\D/g, '')
     const bot = subBots.get(id)
