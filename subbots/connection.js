@@ -1,5 +1,6 @@
 
 import makeWASocket, {
+    Browsers,
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
@@ -11,47 +12,33 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const logger = pino({ level: 'silent' })
-const SESSION_DIR = path.resolve('./sessions/subs')
 
-const sleep = ms =>
-    new Promise(resolve => setTimeout(resolve, ms))
+const SESSION_DIR = path.resolve('./sessions/subs')
 
 export const subBots = new Map()
 
-// Intentos de vinculación pendientes
 const pendingBots = new Map()
 
-// Conectar sub bot
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 export async function connectSubBot(phone, onSocket = () => {}) {
     const id = String(phone).replace(/\D/g, '')
 
-    if (!/^\d{8,15}$/.test(id)) {
-        throw new Error('Número telefónico inválido.')
+    if (id.length < 8 || id.length > 15) {
+        throw new Error('Número de teléfono inválido')
     }
 
-    if (subBots.has(id)) {
-        throw new Error('Este número ya está conectado como sub bot.')
-    }
-
-    if (pendingBots.has(id)) {
-        throw new Error('Ya existe un intento de vinculación pendiente para este número.')
+    if (subBots.has(id) || pendingBots.has(id)) {
+        throw new Error('Este número ya está conectado o intentando conectarse')
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true })
 
     const sessionPath = path.join(SESSION_DIR, id)
 
-    fs.mkdirSync(sessionPath, { recursive: true })
-
-    let sock = null
-    let reconnectTimer = null
-    let reconnecting = false
-    let discarding = false
-    let everConnected = false
-
     const bot = {
         id,
-        status: 'pending',
+        status: 'connecting',
         socket: null,
         code: null,
         createdAt: Date.now()
@@ -59,116 +46,69 @@ export async function connectSubBot(phone, onSocket = () => {}) {
 
     pendingBots.set(id, bot)
 
-    // Limpiar intento fallido
-    async function cleanup() {
-        if (discarding) return
+    let socket = null
+    let reconnectTimer = null
+    let reconnecting = false
+    let everConnected = false
+    let closing = false
+    let codeRequested = false
+    let resolveCode
+    let rejectCode
 
-        discarding = true
+    const codePromise = new Promise((resolve, reject) => {
+        resolveCode = resolve
+        rejectCode = reject
+    })
 
-        if (reconnectTimer) {
-            clearTimeout(reconnectTimer)
-            reconnectTimer = null
+    const codeTimeout = setTimeout(() => {
+        if (!codeRequested && !everConnected) {
+            rejectCode(new Error('No se recibió el evento de vinculación'))
         }
+    }, 60000)
 
-        pendingBots.delete(id)
-        subBots.delete(id)
-
-        bot.status = 'error'
-        bot.socket = null
-
-        if (sock) {
-            try {
-                sock.end()
-            } catch {}
-        }
-
-        try {
-            await fs.promises.rm(sessionPath, {
-                recursive: true,
-                force: true
-            })
-
-            console.log(`Intento de vinculación eliminado: ${id}`)
-        } catch (error) {
-            console.error('Error limpiando sesión:', error.message)
-        }
+    const finishCode = code => {
+        clearTimeout(codeTimeout)
+        resolveCode(code)
     }
 
-    // Reconectar solamente bots que ya se vincularon
-    function reconnect() {
-        if (reconnecting || discarding) return
-
-        reconnecting = true
-        bot.status = 'reconnecting'
-
-        reconnectTimer = setTimeout(async () => {
-            reconnectTimer = null
-
-            try {
-                await createSocket()
-            } catch (error) {
-                console.error(
-                    `Error reconectando ${id}:`,
-                    error.message
-                )
-
-                reconnecting = false
-                reconnect()
-            }
-        }, 5000)
+    const failCode = error => {
+        clearTimeout(codeTimeout)
+        rejectCode(error)
     }
 
-    // Crear socket
     async function createSocket() {
-        const { state, saveCreds } =
-            await useMultiFileAuthState(sessionPath)
+        const { state, saveCreds } = await useMultiFileAuthState(sessionPath)
+        const { version } = await fetchLatestBaileysVersion()
 
-        const { version } =
-            await fetchLatestBaileysVersion()
-
-        if (discarding) {
-            throw new Error('Conexión cancelada.')
-        }
+        if (closing) return
 
         const newSocket = makeWASocket({
-    version,
-    logger,
-    auth: {
-        creds: state.creds,
-        keys: makeCacheableSignalKeyStore(
-            state.keys,
-            logger
-        )
-    },
-    printQRInTerminal: false,
-    markOnlineOnConnect: true,
-    syncFullHistory: false
-})
+            version,
+            logger,
+            auth: {
+                creds: state.creds,
+                keys: makeCacheableSignalKeyStore(state.keys, logger)
+            },
+            printQRInTerminal: false,
+            browser: Browsers.windows('Chrome'),
+            markOnlineOnConnect: true,
+            syncFullHistory: false,
+            keepAliveIntervalMs: 30000
+        })
 
-        sock = newSocket
+        socket = newSocket
         bot.socket = newSocket
+        bot.status = 'connecting'
 
-        try {
-            onSocket(newSocket, id)
-        } catch (error) {
-            console.error(
-                `Error registrando socket ${id}:`,
-                error.message
-            )
-        }
+        onSocket(newSocket, id)
 
         newSocket.ev.on('creds.update', saveCreds)
 
-        newSocket.ev.on('connection.update', async ({
-            connection,
-            lastDisconnect
-        }) => {
-            if (discarding) return
+        newSocket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+            if (closing) return
 
             if (connection === 'connecting') {
-                bot.status = everConnected
-                    ? 'reconnecting'
-                    : 'pending'
+                bot.status = 'connecting'
             }
 
             if (connection === 'open') {
@@ -176,101 +116,102 @@ export async function connectSubBot(phone, onSocket = () => {}) {
                 reconnecting = false
 
                 bot.status = 'connected'
+                bot.socket = newSocket
                 bot.code = null
 
                 pendingBots.delete(id)
                 subBots.set(id, bot)
 
-                console.log(`Sub bot conectado: ${id}`)
+                finishCode(null)
+
+                console.log(`[VIP BOT] Sub bot conectado: ${id}`)
+            }
+
+            // Solicitar el código cuando Baileys emita el QR
+            if (qr && !state.creds.registered && !codeRequested) {
+                codeRequested = true
+
+                try {
+                    const code = await newSocket.requestPairingCode(id)
+
+                    bot.code = code
+                    finishCode(code)
+
+                    console.log(`[VIP BOT] Código de vinculación generado para: ${id}`)
+                } catch (error) {
+                    failCode(error)
+                    console.error(`[VIP BOT] Error solicitando código:`, error)
+                }
             }
 
             if (connection === 'close') {
-                const reason =
-                    lastDisconnect?.error?.output?.statusCode
+                const reason = lastDisconnect?.error?.output?.statusCode
 
                 if (bot.socket === newSocket) {
                     bot.socket = null
-                    sock = null
                 }
 
-                console.log(
-                    `Sub bot desconectado: ${id} | Código: ${reason ?? 'desconocido'}`
-                )
-
-                // Si nunca se vinculó, limpiar el intento
-                if (!everConnected) {
-                    await cleanup()
-                    return
+                if (socket === newSocket) {
+                    socket = null
                 }
 
-                // Sesión cerrada desde WhatsApp
                 if (reason === DisconnectReason.loggedOut) {
-                    discarding = true
+                    closing = true
                     bot.status = 'loggedOut'
 
-                    if (reconnectTimer) {
-                        clearTimeout(reconnectTimer)
-                        reconnectTimer = null
-                    }
-
-                    subBots.delete(id)
                     pendingBots.delete(id)
+                    subBots.delete(id)
 
-                    await fs.promises.rm(sessionPath, {
+                    failCode(new Error('La sesión fue desvinculada'))
+
+                    fs.rmSync(sessionPath, {
                         recursive: true,
                         force: true
                     })
 
-                    console.log(`Sesión desvinculada eliminada: ${id}`)
+                    console.log(`[VIP BOT] Sesión desvinculada: ${id}`)
                     return
                 }
 
-                reconnect()
+                // Si todavía no se vinculó, informar el error sin borrar la sesión
+                if (!everConnected) {
+                    bot.status = 'error'
+                    pendingBots.delete(id)
+                    failCode(new Error(`Conexión cerrada antes de vincular. Código: ${reason || 'desconocido'}`))
+                    return
+                }
+
+                bot.status = 'reconnecting'
+
+                if (!reconnecting) {
+                    reconnecting = true
+
+                    clearTimeout(reconnectTimer)
+
+                    reconnectTimer = setTimeout(async () => {
+                        try {
+                            if (!closing) await createSocket()
+                        } catch (error) {
+                            console.error(`[VIP BOT] Error reconectando ${id}:`, error)
+                            reconnecting = false
+                        }
+                    }, 3000)
+                }
             }
         })
 
-        return {
-            socket: newSocket,
-            state
-        }
+        return newSocket
     }
 
-    // Iniciar conexión
     try {
-        const { socket, state } = await createSocket()
+        await createSocket()
 
-        // Si ya existe una sesión vinculada
-        if (state.creds.registered) {
-            return {
-                id,
-                code: null,
-                status: bot.status,
-                socket
-            }
+        // Si ya tenía una sesión registrada, no necesita código
+        if (socket?.user) {
+            finishCode(null)
         }
 
-        await sleep(3000)
-
-        if (
-            discarding ||
-            sock !== socket ||
-            !bot.socket
-        ) {
-            throw new Error(
-                'La conexión se cerró antes de solicitar el código.'
-            )
-        }
-
-        // Solicitar código de vinculación
-        const code = await socket.requestPairingCode(id)
-
-        if (discarding || sock !== socket) {
-            throw new Error('El intento de vinculación se cerró.')
-        }
-
-        bot.code = code
-
-        console.log(`Código generado para ${id}`)
+        const code = await codePromise
 
         return {
             id,
@@ -280,12 +221,26 @@ export async function connectSubBot(phone, onSocket = () => {}) {
         }
 
     } catch (error) {
-        await cleanup()
+        closing = true
+        clearTimeout(codeTimeout)
+        clearTimeout(reconnectTimer)
+
+        pendingBots.delete(id)
+
+        if (!everConnected) {
+            bot.status = 'error'
+        }
+
+        if (socket) {
+            try {
+                socket.end(error)
+            } catch {}
+        }
+
         throw error
     }
 }
 
-// Consultar sub bots conectados
 export function getSubBots() {
     return [...subBots.values()].map(bot => ({
         id: bot.id,
@@ -294,16 +249,7 @@ export function getSubBots() {
     }))
 }
 
-// Consultar un sub bot conectado
 export function getSubBot(phone) {
     const id = String(phone).replace(/\D/g, '')
-    const bot = subBots.get(id)
-
-    if (!bot || bot.status !== 'connected') return null
-
-    return {
-        id: bot.id,
-        status: bot.status,
-        createdAt: bot.createdAt
-    }
+    return subBots.get(id) || null
 }
