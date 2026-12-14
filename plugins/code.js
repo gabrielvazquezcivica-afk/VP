@@ -1,6 +1,4 @@
 
-import { normalizePhone } from '../subbots/connection.js'
-
 const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
     const chat = msg.key.remoteJid
 
@@ -25,12 +23,14 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
     const body =
         msg.message?.conversation ||
         msg.message?.extendedTextMessage?.text ||
+        msg.message?.imageMessage?.caption ||
+        msg.message?.videoMessage?.caption ||
         ''
 
     const args = body.trim().split(/\s+/)
     args.shift()
 
-    const phone = normalizePhone(args.join(''))
+    const phone = args.join('').replace(/\D/g, '')
 
     if (!phone || phone.length < 8 || phone.length > 15) {
         await react('❌')
@@ -64,14 +64,10 @@ const handler = async (sock, msg, { connectSubBot, getSubBot, botInfo }) => {
             }, { quoted: msg })
         }
 
-        await react('⏳')
-
         await sock.sendMessage(chat, {
             text: `╭━━〔 🤖 VIP BOT SUB 〕━━╮
 
 ¡Estás a punto de vincular tu cuenta!
-
-Sigue estos pasos:
 
 1. Abre WhatsApp en el teléfono del número indicado.
 2. Entra en Dispositivos vinculados.
@@ -94,11 +90,10 @@ Sigue estos pasos:
 
     } catch (error) {
         console.error('[VIP BOT CODE]', error)
-
         await react('❌')
 
         await sock.sendMessage(chat, {
-            text: `❌ No se pudo generar el código.\n\nMotivo: ${error.message}`
+            text: `❌ Error al generar el código:\n${error.message}`
         }, { quoted: msg })
     }
 }
