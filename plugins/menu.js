@@ -23,25 +23,27 @@ const ordenTags = [
 ]
 
 const nombres = {
-    informacion: '📌 INFORMACIÓN',
-    'on-off': '🔌 ON / OFF',
-    frases: '☁️ FRASES',
-    grupo: '👥 GRUPO',
-    'free fire': '🎮 FREE FIRE',
-    descargas: '📥 DESCARGAS',
-    buscador: '🔎 BUSCADORES',
-    herramientas: '🛠️ HERRAMIENTAS',
-    ia: '🤖 INTELIGENCIA ARTIFICIAL',
-    juegos: '🎯 JUEGOS',
-    rpg: '⚔️ RPG',
-    ventas: '💰 VENTAS',
-    owner: '👑 OWNER',
-    stickers: '🎨 STICKERS',
-    nsfw: '🌙 NSFW',
-    anime: '🌸 ANIME',
-    subbots: '🤖 SUB-BOT',
-    otros: '📂 OTROS'
+    informacion: 'INFORMACIÓN 📌',
+    'on-off': 'ON / OFF 🔌',
+    frases: 'FRASES 💭',
+    grupo: 'GRUPOS 👥',
+    'free fire': 'FREE FIRE 🎮',
+    descargas: 'DESCARGAS 📥',
+    buscador: 'BUSCADORES 🔎',
+    herramientas: 'HERRAMIENTAS 🛠️',
+    ia: 'INTELIGENCIA ARTIFICIAL 🤖',
+    juegos: 'JUEGOS 🎮',
+    rpg: 'RPG ⚔️',
+    ventas: 'VENTAS 💰',
+    owner: 'OWNER 👑',
+    stickers: 'STICKERS 🎨',
+    nsfw: 'NSFW 🔞',
+    anime: 'ANIME 🌸',
+    subbots: 'SUB-BOTS 🤖',
+    otros: 'OTROS 📂'
 }
+
+const separador = '╰─────────★ ★ ★────────⬢'
 
 const handler = async (sock, msg, { chat }) => {
     try {
@@ -62,19 +64,19 @@ const handler = async (sock, msg, { chat }) => {
         let emoji
 
         if (hora >= 5 && hora < 12) {
-            saludo = '¡Buenos días!'
+            saludo = 'Buenos días'
             emoji = '🌅'
         } else if (hora >= 12 && hora < 19) {
-            saludo = '¡Buenas tardes!'
+            saludo = 'Buenas tardes'
             emoji = '☀️'
         } else {
-            saludo = '¡Buenas noches!'
+            saludo = 'Buenas noches'
             emoji = '🌙'
         }
 
         const categorias = new Map()
         const vistos = new Set()
-        const comandosTotales = new Set()
+        const total = new Set()
 
         for (const plugin of globalThis.plugins.values()) {
             if (typeof plugin !== 'function' || vistos.has(plugin)) continue
@@ -96,23 +98,22 @@ const handler = async (sock, msg, { chat }) => {
                 if (!nombre || /^(menu|help)$/i.test(nombre)) continue
 
                 categorias.get(categoria).push(nombre)
-                comandosTotales.add(nombre)
+                total.add(nombre)
             }
         }
 
-        let texto = `╭━━━〔 ✦ VIP BOT ✦ 〕━━━╮
+        let texto = `╭━━━━━━━━━━━━━━━━━━
 │
-│ ${emoji} ${saludo}
+│ ${emoji} ¡${saludo}!
 │
-│ 👤 USUARIO
-│ ✧ ${usuario}
+│ 👤 Usuario: ${usuario}
 │ 👑 Owner: ${owner}
 │ ⚙️ Prefijo: ${prefijo}
-│ 📚 Comandos: ${comandosTotales.size}
+│ 📚 Comandos: ${total.size}
 │
-╰━━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━
 
-       ✧ LISTA DE COMANDOS ✧
+       ✦ VIP BOT MENU ✦
 
 `
 
@@ -131,16 +132,16 @@ const handler = async (sock, msg, { chat }) => {
             const titulo = nombres[categoria] ||
                 categoria.toUpperCase()
 
-            texto += `╭━━〔 ${titulo} 〕━━╮\n`
+            texto += `╭─〔 ${titulo} 〕─⬢\n`
 
             for (const comando of comandos) {
                 texto += `│ 🇦🇱 🎭 ${prefijo}${comando}\n`
             }
 
-            texto += `╰━━━━━━━━━━━━━━━━━━╯\n\n`
+            texto += `${separador}\n\n`
         }
 
-        texto += `✦ GRACIAS POR UTILIZAR VIP BOT ✦`
+        texto += `✧ Gracias por utilizar VIP BOT ✧`
 
         // Reacción al comando
         try {
@@ -150,12 +151,15 @@ const handler = async (sock, msg, { chat }) => {
                     key: msg.key
                 }
             })
-        } catch {}
+        } catch (error) {
+            console.error('[MENU REACTION]', error.message)
+        }
 
-        // Enviar vídeo de Catbox como GIF animado
+        // Enviar vídeo MP4 de Catbox
         let enviado = false
 
         if (
+            typeof GIF_MENU === 'string' &&
             GIF_MENU.startsWith('https://files.catbox.moe/') &&
             GIF_MENU.endsWith('.mp4') &&
             !GIF_MENU.includes('TU-VIDEO')
@@ -164,12 +168,16 @@ const handler = async (sock, msg, { chat }) => {
                 const response = await fetch(GIF_MENU)
 
                 if (!response.ok) {
-                    throw new Error(`Catbox respondió ${response.status}`)
+                    throw new Error(`Error HTTP ${response.status}`)
                 }
 
                 const buffer = Buffer.from(
                     await response.arrayBuffer()
                 )
+
+                if (!buffer.length) {
+                    throw new Error('El archivo está vacío')
+                }
 
                 await sock.sendMessage(chat, {
                     video: buffer,
@@ -180,6 +188,7 @@ const handler = async (sock, msg, { chat }) => {
                 }, { quoted: msg })
 
                 enviado = true
+
             } catch (error) {
                 console.error('[MENU GIF]', error)
             }
