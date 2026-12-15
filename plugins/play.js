@@ -2,156 +2,161 @@
 import { sendButtons } from 'baileys-buttons'
 import { randomUUID } from 'node:crypto'
 
-const API_AUDIO = 'https://api-faa.my.id/faa/ytplay?query='
-const API_VIDEO = 'https://api-faa.my.id/faa/ytplayvid?q='
+const API_AUDIO = 'https://api-faa.my.id/faa/ytplay'
+const API_VIDEO = 'https://api-faa.my.id/faa/ytplayvid'
 
 globalThis.vipPlayCache ||= new Map()
 
 const cache = globalThis.vipPlayCache
 
-async function getJSON(url) {
+async function consultar(url) {
     const response = await fetch(url)
-    if (!response.ok) throw new Error(`API respondió ${response.status}`)
+
+    if (!response.ok) {
+        throw new Error(`Error de API: ${response.status}`)
+    }
+
     return response.json()
 }
 
-function getResult(data) {
+function resultado(data) {
     return data?.result || data?.data || data
 }
 
-function formatViews(views) {
-    const number = Number(views)
-    return Number.isFinite(number) ? number.toLocaleString('es-MX') : 'No disponible'
-}
-
-const handler = async (sock, msg, { chat, args, command }) => {
+const handler = async (sock, m, { chat, args, command }) => {
     try {
+        // BUSCAR CANCIÓN
         if (command === 'play') {
             const query = args.join(' ').trim()
 
             if (!query) {
                 return sock.sendMessage(chat, {
-                    text: '🎵 Escribe el nombre de una canción.\n\nEjemplo: .play Table Dance'
-                }, { quoted: msg })
+                    text: '🎵 Escribe el nombre de la canción.\n\nEjemplo: .play Table Dance'
+                }, { quoted: m })
             }
 
             await sock.sendMessage(chat, {
-                react: { text: '🔎', key: msg.key }
-            })
+                react: { text: '🔎', key: m.key }
+            }).catch(() => {})
 
-            const data = getResult(await getJSON(
-                API_AUDIO + encodeURIComponent(query)
+            const data = resultado(await consultar(
+                `${API_AUDIO}?query=${encodeURIComponent(query)}`
             ))
 
             if (!data?.mp3 || !data?.title) {
-                throw new Error('No se encontró una canción disponible.')
+                throw new Error('No se encontraron resultados.')
             }
 
             const id = randomUUID()
 
-            cache.set(id, {
+            const cancion = {
                 title: data.title,
                 author: typeof data.author === 'object'
                     ? data.author?.name || 'Desconocido'
                     : data.author || 'Desconocido',
-                url: data.url,
+                url: data.url || '',
                 mp3: data.mp3,
-                thumbnail: data.thumbnail
-            })
+                thumbnail: data.thumbnail || '',
+                duration: data.duration || 'Desconocida',
+                views: data.views || 'Desconocidas'
+            }
+
+            cache.set(id, cancion)
 
             setTimeout(() => cache.delete(id), 10 * 60 * 1000)
 
-            const video = cache.get(id)
+            const ficha =
+`*VIP PLAY*
 
-            const ficha = `╭─[ *VIP PLAY* ]─╮
-│
-│ 📌 *Título:* ${video.title}
-│ 👤 *Autor:* ${video.author}
-│ ⏱️ *Duración:* ${data.duration || data.duration_timestamp || 'No disponible'}
-│ 👁️ *Vistas:* ${formatViews(data.views)}
-│ 🔗 *Enlace:* ${video.url || 'No disponible'}
-│
-╰──────────────────╯
+🎵 *Título:* ${cancion.title}
+👤 *Autor:* ${cancion.author}
+⏱️ *Duración:* ${cancion.duration}
+👁️ *Vistas:* ${cancion.views}
 
-> Selecciona lo que deseas descargar.`
+🎧 Selecciona el formato que deseas recibir.`
+
+            const buttons = [
+                {
+                    id: `.playaudio ${id}`,
+                    displayText: '🎧 AUDIO'
+                },
+                {
+                    id: `.playvideo ${id}`,
+                    displayText: '🎬 VIDEO'
+                }
+            ]
 
             await sendButtons(sock, chat, {
+                title: 'VIP BOT',
                 text: ficha,
-                footer: 'VIP BOT',
-                buttons: [
-                    {
-                        id: `.playaudio ${id}`,
-                        displayText: '🎧 AUDIO'
-                    },
-                    {
-                        id: `.playvideo ${id}`,
-                        displayText: '🎬 VIDEO'
-                    }
-                ],
-                quoted: msg
+                footer: 'VIP BOT • PLAY',
+                buttons,
+                quoted: m
             })
 
             await sock.sendMessage(chat, {
-                react: { text: '✅', key: msg.key }
-            })
+                react: { text: '✅', key: m.key }
+            }).catch(() => {})
 
             return
         }
 
+        // DESCARGAR AUDIO
         if (command === 'playaudio') {
             const id = args[0]
-            const song = cache.get(id)
+            const cancion = cache.get(id)
 
-            if (!song) {
+            if (!cancion) {
                 return sock.sendMessage(chat, {
-                    text: '❌ La búsqueda expiró. Vuelve a usar .play.'
-                }, { quoted: msg })
+                    text: '⚠️ La búsqueda expiró. Utiliza .play nuevamente.'
+                }, { quoted: m })
             }
 
             await sock.sendMessage(chat, {
-                react: { text: '🎧', key: msg.key }
-            })
+                react: { text: '🎧', key: m.key }
+            }).catch(() => {})
 
             await sock.sendMessage(chat, {
-                audio: { url: song.mp3 },
+                audio: { url: cancion.mp3 },
                 mimetype: 'audio/mpeg',
-                fileName: `${song.title}.mp3`,
+                fileName: `${cancion.title}.mp3`,
                 ptt: false
-            }, { quoted: msg })
+            }, { quoted: m })
 
             return
         }
 
+        // DESCARGAR VIDEO
         if (command === 'playvideo') {
             const id = args[0]
-            const song = cache.get(id)
+            const cancion = cache.get(id)
 
-            if (!song) {
+            if (!cancion) {
                 return sock.sendMessage(chat, {
-                    text: '❌ La búsqueda expiró. Vuelve a usar .play.'
-                }, { quoted: msg })
+                    text: '⚠️ La búsqueda expiró. Utiliza .play nuevamente.'
+                }, { quoted: m })
             }
 
             await sock.sendMessage(chat, {
-                react: { text: '🎬', key: msg.key }
-            })
+                react: { text: '🎬', key: m.key }
+            }).catch(() => {})
 
-            const data = getResult(await getJSON(
-                API_VIDEO + encodeURIComponent(song.title)
+            const data = resultado(await consultar(
+                `${API_VIDEO}?q=${encodeURIComponent(cancion.title)}`
             ))
 
             const videoUrl = data?.download_url
 
             if (!videoUrl) {
-                throw new Error('No se encontró el video.')
+                throw new Error('No se encontró el enlace del video.')
             }
 
             await sock.sendMessage(chat, {
                 video: { url: videoUrl },
                 mimetype: 'video/mp4',
-                fileName: `${song.title}.mp4`,
-                caption: `🎬 *${song.title}*`
-            }, { quoted: msg })
+                fileName: `${cancion.title}.mp4`,
+                caption: `🎬 *${cancion.title}*`
+            }, { quoted: m })
 
             return
         }
@@ -161,12 +166,13 @@ const handler = async (sock, msg, { chat, args, command }) => {
 
         await sock.sendMessage(chat, {
             text: `❌ Error en VIP PLAY:\n${error.message}`
-        }, { quoted: msg })
+        }, { quoted: m })
     }
 }
 
 handler.command = ['play', 'playaudio', 'playvideo']
-handler.help = ['play']
+handler.help = ['play <canción>']
 handler.tags = ['descargas']
+handler.menu = true
 
 export default handler
