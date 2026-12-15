@@ -11,22 +11,55 @@ import { pathToFileURL } from 'node:url'
 import { connect } from './lib/connection.js'
 import { restoreSubBots } from './lib/subbots.js'
 
-// Plugins
 const plugins = new Map()
 globalThis.plugins = plugins
 
-// Administrador compartido de subbots
 globalThis.subBots ||= new Map()
 const subBots = globalThis.subBots
 
-// Evita registrar dos veces el mismo socket
 const registeredSockets = new WeakSet()
 
 const PREFIX = '.'
 
+// Obtener ID de respuestas interactivas
+function getButtonId(message) {
+  if (!message) return ''
+
+  if (message.buttonsResponseMessage) {
+    return message.buttonsResponseMessage.selectedButtonId || ''
+  }
+
+  if (message.templateButtonReplyMessage) {
+    return message.templateButtonReplyMessage.selectedId || ''
+  }
+
+  if (message.listResponseMessage) {
+    return message.listResponseMessage.singleSelectReply?.selectedRowId || ''
+  }
+
+  if (message.interactiveResponseMessage) {
+    const params = message.interactiveResponseMessage.nativeFlowResponseMessage?.paramsJson
+
+    if (params) {
+      try {
+        const data = JSON.parse(params)
+        return data.id || data.selectedId || ''
+      } catch (error) {
+        console.log('[BUTTON ERROR]', error.message)
+      }
+    }
+  }
+
+  return ''
+}
+
 // Obtener texto del mensaje
 function getMessageText(message) {
   if (!message) return ''
+
+  const buttonId = getButtonId(message)
+
+  if (buttonId) return buttonId
 
   return (
     message.conversation ||
@@ -34,10 +67,6 @@ function getMessageText(message) {
     message.imageMessage?.caption ||
     message.videoMessage?.caption ||
     message.documentMessage?.caption ||
-    message.buttonsResponseMessage?.selectedButtonId ||
-    message.templateButtonReplyMessage?.selectedId ||
-    message.listResponseMessage?.singleSelectReply?.selectedRowId ||
-    message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
     ''
   )
 }
@@ -119,7 +148,7 @@ async function loadPlugins() {
       } catch (error) {
         console.log(
           chalk.red(`[PLUGIN ERROR] ${file.name}:`),
-          error.message
+          error.stack || error.message
         )
       }
     }
@@ -134,7 +163,6 @@ async function loadPlugins() {
 
 // Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
-  // Ignorar historial y mensajes antiguos
   if (update.type !== 'notify') return
 
   const messages = update.messages || []
@@ -182,12 +210,20 @@ async function handleMessages(sock, update, botInfo = {}) {
 
       const plugin = plugins.get(command)
 
-      if (!plugin) continue
+      if (!plugin) {
+        console.log(
+          chalk.gray('[COMMAND NOT FOUND]'),
+          chalk.yellow(`${PREFIX}${command}`)
+        )
+        continue
+      }
 
       const botId = botInfo.id || 'principal'
 
+      const isButton = Boolean(getButtonId(msg.message))
+
       console.log(
-        chalk.cyan('[COMMAND]'),
+        chalk.cyan(isButton ? '[BUTTON COMMAND]' : '[COMMAND]'),
         chalk.white(`Bot: ${botId}`),
         chalk.gray('|'),
         chalk.yellow(`Grupo: ${groupName}`),
@@ -272,7 +308,6 @@ function registerSocket(sock, botInfo = {}) {
 // Disponible para plugins y subbots
 globalThis.registerSocket = registerSocket
 
-
 // Registrar subbots restaurados
 function registerSubBot(subSock, id) {
   registerSocket(subSock, {
@@ -284,17 +319,14 @@ function registerSubBot(subSock, id) {
 
 // Iniciar VIP BOT
 async function startBot() {
-  // 1. Cargar plugins
   await loadPlugins()
 
-  // 2. Restaurar sesiones de subbots
   console.log(
     chalk.yellow('\n[SUBBOTS] Revisando sesiones guardadas...\n')
   )
 
   await restoreSubBots(registerSubBot)
 
-  // 3. Conectar bot principal
   await connect(sock => {
     registerSocket(sock, {
       id: 'principal',
