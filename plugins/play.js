@@ -51,14 +51,6 @@ const handler = async (sock, msg, { chat, args, command }) => {
             }
         })
 
-        const aviso = isVideo
-            ? '*𝘉𝘶𝘴𝘤𝘢𝘯𝘥𝘰 𝘵𝘶 𝘷𝘪́𝘥𝘦𝘰...*\n\n𝘌𝘴𝘱𝘦𝘳𝘢 𝘶𝘯 𝘮𝘰𝘮𝘦𝘯𝘵𝘰.'
-            : '*𝘉𝘶𝘴𝘤𝘢𝘯𝘥𝘰 𝘵𝘶 𝘤𝘢𝘯𝘤𝘪𝘰́𝘯...*\n\n𝘌𝘴𝘱𝘦𝘳𝘢 𝘶𝘯 𝘮𝘰𝘮𝘦𝘯𝘵𝘰.'
-
-        await sock.sendMessage(chat, {
-            text: aviso
-        }, { quoted: msg })
-
         const endpoint = isVideo
             ? `${API_VIDEO}?q=${encodeURIComponent(query)}`
             : `${API_AUDIO}?query=${encodeURIComponent(query)}`
