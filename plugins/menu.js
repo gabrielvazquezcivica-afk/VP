@@ -175,14 +175,12 @@ const handler = async (sock, msg, { chat }) => {
 ⤷ Bienvenido a ${nombreBot}.
 
 ┌─〔 INFORMACIÓN 〕
-│
-│ ◈ Owner: ${owner}
-│ ◈ Prefijo: ${prefijo}
-│ ◈ Comandos: ${comandosTotales.size}
-│
+│ 🪐 Owner: ${owner}
+│ 🪐 Prefijo: ${prefijo}
+│ 🪐 Comandos: ${comandosTotales.size}
 └────────────────
 
-       ⌁ COMMANDS MENU
+       🇦🇱 COMMANDS MENU 🇦🇱
 
 `
 
@@ -204,7 +202,7 @@ const handler = async (sock, msg, { chat }) => {
                 emoji: '✦'
             }
 
-            texto += `◈ ${info.nombre}\n`
+            texto += `🧿 ${info.nombre}\n`
             texto += `╭──────────────────\n`
 
             for (const comando of comandos) {
@@ -217,14 +215,13 @@ const handler = async (sock, msg, { chat }) => {
 
         texto += `⟡━━━━━━━━━━━━━━━━━━⟡
 
-✦ POWERED BY ${nombreBot} ✦
-⌁ Gracias por utilizar nuestros servicios.`
+> POWERED BY ${nombreBot} 🇦🇱`
 
         // Reaccionar al mensaje
         try {
             await sock.sendMessage(chat, {
                 react: {
-                    text: '✦',
+                    text: '🎭',
                     key: msg.key
                 }
             })
