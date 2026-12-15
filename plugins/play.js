@@ -35,7 +35,7 @@ const handler = async (sock, msg, { chat, args, command }) => {
 
     if (!query) {
         const aviso = isVideo
-            ? '*𝘌𝘴𝘤𝘳𝘪𝘣𝘦 𝘦𝘭 𝘯𝘰𝘮𝘣𝘳𝘦 𝘥𝘦 𝘶𝘯 𝘷𝘪́𝘥𝘦𝘰.*\n\n`𝘌𝘫𝘦𝘮𝘱𝘭𝘰: .𝘱𝘭𝘢𝘺2 𝘎𝘳𝘶𝘱𝘰 𝘍𝘪𝘳𝘮𝘦`'
+            ? '*𝘌𝘴𝘤𝘳𝘪𝘣𝘦 𝘦𝘭 𝘯𝘰𝘮𝘣𝘳𝘦 𝘥𝘦 𝘶𝘯 𝘷𝘪́𝘥𝘦𝘰.*\n\n`𝘌𝘫𝘦𝘮𝘱𝘭𝘰: .𝘱𝘭𝘢𝘺𝘷𝘪𝘥 𝘎𝘳𝘶𝘱𝘰 𝘍𝘪𝘳𝘮𝘦`'
             : '*𝘌𝘴𝘤𝘳𝘪𝘣𝘦 𝘦𝘭 𝘯𝘰𝘮𝘣𝘳𝘦 𝘥𝘦 𝘶𝘯𝘢 𝘤𝘢𝘯𝘤𝘪𝘰́𝘯.*\n\n`𝘌𝘫𝘦𝘮𝘱𝘭𝘰: .𝘱𝘭𝘢𝘺 𝘎𝘳𝘶𝘱𝘰 𝘍𝘪𝘳𝘮𝘦`'
 
         return sock.sendMessage(chat, {
@@ -152,7 +152,7 @@ const handler = async (sock, msg, { chat, args, command }) => {
     }
 }
 
-handler.command = ['play', 'play2']
+handler.command = ['play', 'playvid']
 handler.help = ['play <canción>', 'playvid <video>']
 handler.tags = ['descargas']
 handler.menu = true
