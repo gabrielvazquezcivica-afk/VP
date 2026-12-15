@@ -3,20 +3,20 @@ const GIF_MENU = 'https://i.postimg.cc/vBbMnxrf/adworker-gif-9cb9d094-0501-4305-
 
 const nombres = {
     informacion: '📌 INFORMACIÓN',
-    'on-off': '⚙️ ACTIVAR / DESACTIVAR',
-    frases: '💬 FRASES',
-    grupo: '👥 GRUPOS',
+    'on-off': '🔌 ON / OFF',
+    frases: '☁️ FRASES',
+    grupo: '👥 GRUPO',
     'free fire': '🎮 FREE FIRE',
     descargas: '📥 DESCARGAS',
-    buscador: '🔎 BUSCADORES',
+    buscador: '🔎 BUSCADOR',
     herramientas: '🛠️ HERRAMIENTAS',
     ia: '🤖 INTELIGENCIA ARTIFICIAL',
-    juegos: '🎯 JUEGOS',
+    juegos: '🎮 JUEGOS',
     rpg: '⚔️ RPG',
     ventas: '💰 VENTAS',
-    owner: '👑 PROPIETARIO',
+    owner: '👑 OWNER',
     stickers: '🎨 STICKERS',
-    nsfw: '🔞 NSFW',
+    nsfw: '🌙 NSFW',
     anime: '🌸 ANIME',
     subbots: '🤖 SUB-BOT',
     otros: '📂 OTROS'
@@ -25,7 +25,11 @@ const nombres = {
 const handler = async (sock, msg, { chat }) => {
     try {
         const jid = msg.key.participant || msg.key.remoteJid
-        const numero = jid.split('@')[0]
+        const usuario = msg.pushName || jid.split('@')[0]
+
+        const config = globalThis.config || {}
+        const prefijo = config.PREFIX || '.'
+        const owner = config.OWNER_NAME || 'VIP BOT'
 
         const hora = Number(new Intl.DateTimeFormat('es-MX', {
             timeZone: 'America/Mexico_City',
@@ -34,13 +38,14 @@ const handler = async (sock, msg, { chat }) => {
         }).format(new Date()))
 
         const saludo = hora >= 5 && hora < 12
-            ? 'buenos días'
+            ? '¡Buenos días!'
             : hora >= 12 && hora < 19
-                ? 'buenas tardes'
-                : 'buenas noches'
+                ? '¡Buenas tardes!'
+                : '¡Buenas noches!'
 
         const categorias = new Map()
         const vistos = new Set()
+        const comandosTotales = new Set()
 
         for (const plugin of globalThis.plugins.values()) {
             if (typeof plugin !== 'function' || vistos.has(plugin)) continue
@@ -60,43 +65,93 @@ const handler = async (sock, msg, { chat }) => {
                 if (!nombre || /^(menu|help)$/i.test(nombre)) continue
 
                 categorias.get(categoria).push(nombre)
+                comandosTotales.add(nombre)
             }
         }
 
-        let texto = `╭━━━〔 ✦ VIP BOT ✦ 〕━━━╮
-┃
-┃ Hola @${numero}, ¡${saludo}! 👋
-┃ Soy VIP BOT y estos son mis comandos.
-┃
+        let texto = `╭━━━〔 VIP BOT 〕━━━╮
+│
+│ ${saludo}
+│
+│ 🇦🇱 USUARIO
+│ ${usuario}
+│
+│ 🇦🇱 Owner: ${owner}
+│ 🇦🇱 Prefijo: ${prefijo}
+│ 🇦🇱 Comandos: ${comandosTotales.size}
+│
 ╰━━━━━━━━━━━━━━━━━━╯
+
+       ✧ LISTA DE COMANDOS ✧
 
 `
 
         for (const [categoria, comandos] of categorias) {
             if (!comandos.length) continue
 
-            texto += `╭─ ${nombres[categoria] || '📂 ' + categoria.toUpperCase()}\n`
+            const titulo = nombres[categoria] || categoria.toUpperCase()
+
+            texto += `╭━━〔 ${titulo} 〕━━╮\n`
 
             for (const comando of comandos) {
-                texto += `│  ➤ .${comando}\n`
+                texto += `│ 🇦🇱 ${prefijo}${comando}\n`
             }
 
-            texto += `╰━━━━━━━━━━━━━━\n\n`
+            texto += `╰━━━━━━━━━━━━━━━━━━╯\n\n`
         }
 
-        texto += `✦ DISFRUTA DE VIP BOT ✦`
+        texto += `       ✧ VIP BOT ✧
+   Gracias por utilizar el bot.`
 
-        const gifValido = /^https?:\/\//i.test(GIF_MENU) &&
-            !GIF_MENU.includes('TU-ENLACE-DIRECTO')
-
-        if (gifValido) {
+        // Reacción al comando del usuario
+        try {
             await sock.sendMessage(chat, {
-                video: { url: GIF_MENU },
-                gifPlayback: true,
-                caption: texto,
-                mentions: [jid]
-            }, { quoted: msg })
-        } else {
+                react: {
+                    text: '🇦🇱',
+                    key: msg.key
+                }
+            })
+        } catch {}
+
+        // Intentar enviar la animación MP4
+        let enviado = false
+
+        if (
+            typeof GIF_MENU === 'string' &&
+            /^https?:\/\//i.test(GIF_MENU) &&
+            !GIF_MENU.includes('TU-ENLACE-DIRECTO')
+        ) {
+            try {
+                const response = await fetch(GIF_MENU)
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`)
+                }
+
+                const tipo = response.headers.get('content-type') || ''
+
+                if (!tipo.includes('video/mp4')) {
+                    throw new Error('El enlace no contiene un MP4')
+                }
+
+                const buffer = Buffer.from(await response.arrayBuffer())
+
+                await sock.sendMessage(chat, {
+                    video: buffer,
+                    mimetype: 'video/mp4',
+                    gifPlayback: true,
+                    caption: texto,
+                    mentions: [jid]
+                }, { quoted: msg })
+
+                enviado = true
+            } catch (error) {
+                console.error('[MENU GIF]', error.message)
+            }
+        }
+
+        // Si falla el GIF, enviar el menú como texto
+        if (!enviado) {
             await sock.sendMessage(chat, {
                 text: texto,
                 mentions: [jid]
