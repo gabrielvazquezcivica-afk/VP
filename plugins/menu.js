@@ -1,5 +1,26 @@
 
-const GIF_MENU = 'https://i.postimg.cc/vBbMnxrf/adworker-gif-9cb9d094-0501-4305-bccf-efad7a10e9e5.gif'
+const GIF_MENU = 'https://files.catbox.moe/3b7uhs.mp4'
+
+const ordenTags = [
+    'informacion',
+    'on-off',
+    'frases',
+    'grupo',
+    'free fire',
+    'descargas',
+    'buscador',
+    'herramientas',
+    'ia',
+    'juegos',
+    'rpg',
+    'ventas',
+    'owner',
+    'stickers',
+    'nsfw',
+    'anime',
+    'subbots',
+    'otros'
+]
 
 const nombres = {
     informacion: '📌 INFORMACIÓN',
@@ -8,10 +29,10 @@ const nombres = {
     grupo: '👥 GRUPO',
     'free fire': '🎮 FREE FIRE',
     descargas: '📥 DESCARGAS',
-    buscador: '🔎 BUSCADOR',
+    buscador: '🔎 BUSCADORES',
     herramientas: '🛠️ HERRAMIENTAS',
     ia: '🤖 INTELIGENCIA ARTIFICIAL',
-    juegos: '🎮 JUEGOS',
+    juegos: '🎯 JUEGOS',
     rpg: '⚔️ RPG',
     ventas: '💰 VENTAS',
     owner: '👑 OWNER',
@@ -37,11 +58,19 @@ const handler = async (sock, msg, { chat }) => {
             hourCycle: 'h23'
         }).format(new Date()))
 
-        const saludo = hora >= 5 && hora < 12
-            ? '¡Buenos días!'
-            : hora >= 12 && hora < 19
-                ? '¡Buenas tardes!'
-                : '¡Buenas noches!'
+        let saludo
+        let emoji
+
+        if (hora >= 5 && hora < 12) {
+            saludo = '¡Buenos días!'
+            emoji = '🌅'
+        } else if (hora >= 12 && hora < 19) {
+            saludo = '¡Buenas tardes!'
+            emoji = '☀️'
+        } else {
+            saludo = '¡Buenas noches!'
+            emoji = '🌙'
+        }
 
         const categorias = new Map()
         const vistos = new Set()
@@ -53,7 +82,9 @@ const handler = async (sock, msg, { chat }) => {
 
             if (!Array.isArray(plugin.help)) continue
 
-            const categoria = String(plugin.tags?.[0] || 'otros').toLowerCase()
+            const categoria = String(
+                plugin.tags?.[0] || 'otros'
+            ).toLowerCase()
 
             if (!categorias.has(categoria)) {
                 categorias.set(categoria, [])
@@ -69,41 +100,49 @@ const handler = async (sock, msg, { chat }) => {
             }
         }
 
-        let texto = `╭━━━〔 VIP BOT 〕━━━╮
+        let texto = `╭━━━〔 ✦ VIP BOT ✦ 〕━━━╮
 │
-│ ${saludo}
+│ ${emoji} ${saludo}
 │
-│ 🇦🇱 USUARIO
-│ ${usuario}
+│ 👤 USUARIO
+│ ✧ ${usuario}
+│ 👑 Owner: ${owner}
+│ ⚙️ Prefijo: ${prefijo}
+│ 📚 Comandos: ${comandosTotales.size}
 │
-│ 🇦🇱 Owner: ${owner}
-│ 🇦🇱 Prefijo: ${prefijo}
-│ 🇦🇱 Comandos: ${comandosTotales.size}
-│
-╰━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━╯
 
        ✧ LISTA DE COMANDOS ✧
 
 `
 
-        for (const [categoria, comandos] of categorias) {
-            if (!comandos.length) continue
+        const ordenCompleto = [
+            ...ordenTags,
+            ...[...categorias.keys()].filter(
+                tag => !ordenTags.includes(tag)
+            )
+        ]
 
-            const titulo = nombres[categoria] || categoria.toUpperCase()
+        for (const categoria of ordenCompleto) {
+            const comandos = categorias.get(categoria)
+
+            if (!comandos?.length) continue
+
+            const titulo = nombres[categoria] ||
+                categoria.toUpperCase()
 
             texto += `╭━━〔 ${titulo} 〕━━╮\n`
 
             for (const comando of comandos) {
-                texto += `│ 🇦🇱 ${prefijo}${comando}\n`
+                texto += `│ 🇦🇱 🎭 ${prefijo}${comando}\n`
             }
 
             texto += `╰━━━━━━━━━━━━━━━━━━╯\n\n`
         }
 
-        texto += `       ✧ VIP BOT ✧
-   Gracias por utilizar el bot.`
+        texto += `✦ GRACIAS POR UTILIZAR VIP BOT ✦`
 
-        // Reacción al comando del usuario
+        // Reacción al comando
         try {
             await sock.sendMessage(chat, {
                 react: {
@@ -113,28 +152,24 @@ const handler = async (sock, msg, { chat }) => {
             })
         } catch {}
 
-        // Intentar enviar la animación MP4
+        // Enviar vídeo de Catbox como GIF animado
         let enviado = false
 
         if (
-            typeof GIF_MENU === 'string' &&
-            /^https?:\/\//i.test(GIF_MENU) &&
-            !GIF_MENU.includes('TU-ENLACE-DIRECTO')
+            GIF_MENU.startsWith('https://files.catbox.moe/') &&
+            GIF_MENU.endsWith('.mp4') &&
+            !GIF_MENU.includes('TU-VIDEO')
         ) {
             try {
                 const response = await fetch(GIF_MENU)
 
                 if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`)
+                    throw new Error(`Catbox respondió ${response.status}`)
                 }
 
-                const tipo = response.headers.get('content-type') || ''
-
-                if (!tipo.includes('video/mp4')) {
-                    throw new Error('El enlace no contiene un MP4')
-                }
-
-                const buffer = Buffer.from(await response.arrayBuffer())
+                const buffer = Buffer.from(
+                    await response.arrayBuffer()
+                )
 
                 await sock.sendMessage(chat, {
                     video: buffer,
@@ -146,11 +181,11 @@ const handler = async (sock, msg, { chat }) => {
 
                 enviado = true
             } catch (error) {
-                console.error('[MENU GIF]', error.message)
+                console.error('[MENU GIF]', error)
             }
         }
 
-        // Si falla el GIF, enviar el menú como texto
+        // Si falla el vídeo, enviar el menú en texto
         if (!enviado) {
             await sock.sendMessage(chat, {
                 text: texto,
@@ -162,7 +197,7 @@ const handler = async (sock, msg, { chat }) => {
         console.error('[MENU]', error)
 
         await sock.sendMessage(chat, {
-            text: '❌ Ocurrió un error al generar el menú.'
+            text: '❌ No se pudo generar el menú.'
         }, { quoted: msg })
     }
 }
