@@ -2,24 +2,11 @@
 import { downloadContentFromMessage } from '@whiskeysockets/baileys'
 
 function limpiarJid(jid = '') {
-    return String(jid)
-        .replace(/:\d+@/, '@')
-        .trim()
-}
-
-function obtenerIds(...valores) {
-    return valores
-        .flat()
-        .filter(Boolean)
-        .map(limpiarJid)
-}
-
-function footer(nombreGrupo) {
-    return `\n\n> ${nombreGrupo}`
+    return String(jid).replace(/:\d+@/, '@').trim()
 }
 
 function obtenerMensaje(m) {
-    let message = m.message || {}
+    let message = m?.message || {}
 
     while (
         message.ephemeralMessage ||
@@ -40,58 +27,52 @@ function obtenerMensaje(m) {
     return message
 }
 
-const handler = {}
+const handler = async (sock, m, { chat, args = [] } = {}) => {
+    chat = chat || m.key.remoteJid
 
-handler.run = async (sock, m, args = []) => {
-    const from = m.key.remoteJid
-
-    if (!from?.endsWith('@g.us')) {
-        return sock.sendMessage(
-            from,
-            {
-                text: '*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*'
-            },
-            { quoted: m }
-        )
+    if (!chat?.endsWith('@g.us')) {
+        return sock.sendMessage(chat, {
+            text: '*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*'
+        }, { quoted: m })
     }
 
     let metadata
 
     try {
-        metadata = await sock.groupMetadata(from)
+        metadata = await sock.groupMetadata(chat)
     } catch (error) {
-        console.error('[N] Error obteniendo grupo:', error)
+        console.error('[N] Error:', error)
 
-        return sock.sendMessage(
-            from,
-            {
-                text: '*𝘕𝘰 𝘱𝘶𝘥𝘦 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*'
-            },
-            { quoted: m }
-        )
+        return sock.sendMessage(chat, {
+            text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*'
+        }, { quoted: m })
     }
 
     const participantes = metadata.participants || []
 
-    // El propio bot o subbot puede ejecutar el comando.
-    const esBot = Boolean(m.key.fromMe)
+    // El propio bot puede ejecutar el comando sin ser admin.
+    const esBot = m.key.fromMe === true
 
-    // Identificar al usuario que ejecutó el comando.
-    const senderIds = obtenerIds(
+    // Identificar al usuario.
+    const senderIds = [
         m.key.participant,
         m.key.participantAlt,
         m.participant,
         m.sender,
         m.senderLid
-    )
+    ]
+        .filter(Boolean)
+        .map(limpiarJid)
 
     const userInfo = participantes.find(p => {
-        const ids = obtenerIds(
+        const ids = [
             p.id,
             p.jid,
             p.lid,
             p.phoneNumber
-        )
+        ]
+            .filter(Boolean)
+            .map(limpiarJid)
 
         return ids.some(id => senderIds.includes(id))
     })
@@ -100,23 +81,16 @@ handler.run = async (sock, m, args = []) => {
         userInfo?.admin === 'admin' ||
         userInfo?.admin === 'superadmin'
 
-    // Solo administradores humanos o el propio bot.
     if (!esBot && !isAdmin) {
-        return sock.sendMessage(
-            from,
-            {
-                text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
-            },
-            { quoted: m }
-        )
+        return sock.sendMessage(chat, {
+            text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
+        }, { quoted: m })
     }
 
-    // Obtener participantes para las menciones.
     const mentions = participantes
-        .map(p => limpiarJid(p.id || p.jid))
+        .map(p => p.id || p.jid)
         .filter(Boolean)
 
-    // Obtener contenido del mensaje.
     const message = obtenerMensaje(m)
 
     const body =
@@ -127,29 +101,27 @@ handler.run = async (sock, m, args = []) => {
         message.documentMessage?.caption ||
         ''
 
-    const text = body.replace(/^\.?n\s*/i, '').trim()
+    const texto = args.length
+        ? args.join(' ').trim()
+        : body.replace(/^\.n\s*/i, '').trim()
 
-    // Mensaje citado.
     const quoted =
         message.extendedTextMessage
             ?.contextInfo
             ?.quotedMessage
 
     const nombreGrupo = metadata.subject || 'Grupo'
+    const footer = `\n\n> ${nombreGrupo}`
 
-    // .n <texto>
-    if (text) {
-        return sock.sendMessage(
-            from,
-            {
-                text: `${text}${footer(nombreGrupo)}`,
-                mentions
-            },
-            { quoted: m }
-        )
+    // .n texto
+    if (texto) {
+        return sock.sendMessage(chat, {
+            text: texto + footer,
+            mentions
+        }, { quoted: m })
     }
 
-    // .n respondiendo a un mensaje.
+    // .n respondiendo a un mensaje
     if (quoted) {
         const quotedMsg = obtenerMensaje({
             message: quoted
@@ -159,13 +131,9 @@ handler.run = async (sock, m, args = []) => {
         const contenido = quotedMsg[type]
 
         if (!type) {
-            return sock.sendMessage(
-                from,
-                {
-                    text: '*𝘕𝘰 𝘱𝘶𝘥𝘦 𝘪𝘥𝘦𝘯𝘵𝘪𝘧𝘪𝘤𝘢𝘳 𝘦𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘤𝘪𝘵𝘢𝘥𝘰.*'
-                },
-                { quoted: m }
-            )
+            return sock.sendMessage(chat, {
+                text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘪𝘥𝘦𝘯𝘵𝘪𝘧𝘪𝘤𝘢𝘳 𝘦𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦.*'
+            }, { quoted: m })
         }
 
         let msg = {}
@@ -178,8 +146,7 @@ handler.run = async (sock, m, args = []) => {
                 quotedMsg.conversation ||
                 quotedMsg.extendedTextMessage?.text ||
                 ''
-            ) + footer(nombreGrupo)
-
+            ) + footer
         } else {
             const mediaType = type.replace('Message', '')
 
@@ -194,30 +161,21 @@ handler.run = async (sock, m, args = []) => {
                 chunks.push(chunk)
             }
 
-            const buffer = Buffer.concat(chunks)
-
-            msg[mediaType] = buffer
+            msg[mediaType] = Buffer.concat(chunks)
 
             if (
-                mediaType === 'image' ||
-                mediaType === 'video' ||
-                mediaType === 'document'
+                ['image', 'video', 'document'].includes(mediaType)
             ) {
-                msg.caption = (
-                    contenido?.caption || ''
-                ) + footer(nombreGrupo)
+                msg.caption = (contenido?.caption || '') + footer
             }
 
             if (mediaType === 'audio') {
                 msg.ptt = contenido?.ptt || false
-                msg.mimetype =
-                    contenido?.mimetype || 'audio/mp4'
+                msg.mimetype = contenido?.mimetype || 'audio/mp4'
             }
 
             if (mediaType === 'document') {
-                msg.fileName =
-                    contenido?.fileName || 'archivo'
-
+                msg.fileName = contenido?.fileName || 'archivo'
                 msg.mimetype =
                     contenido?.mimetype ||
                     'application/octet-stream'
@@ -230,20 +188,14 @@ handler.run = async (sock, m, args = []) => {
 
         msg.mentions = mentions
 
-        return sock.sendMessage(
-            from,
-            msg,
-            { quoted: m }
-        )
+        return sock.sendMessage(chat, msg, {
+            quoted: m
+        })
     }
 
-    return sock.sendMessage(
-        from,
-        {
-            text: '*𝘜𝘴𝘢: .n texto o responde a un mensaje con .n*'
-        },
-        { quoted: m }
-    )
+    return sock.sendMessage(chat, {
+        text: '*𝘜𝘴𝘢: .n texto o responde a un mensaje con .n*'
+    }, { quoted: m })
 }
 
 handler.command = ['n']
