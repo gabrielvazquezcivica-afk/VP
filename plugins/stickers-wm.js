@@ -48,9 +48,9 @@ function obtenerSticker(msg) {
 function crearExif(autor) {
     const json = Buffer.from(JSON.stringify({
         'sticker-pack-id': `vip-${crypto.randomUUID()}`,
-        'sticker-pack-name': 'VIP BOT',
+        'sticker-pack-name': '',
         'sticker-pack-publisher': autor,
-        emojis: ['⭐']
+        emojis: []
     }))
 
     return Buffer.concat([
