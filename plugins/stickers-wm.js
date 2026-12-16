@@ -80,7 +80,11 @@ async function descargar(sticker) {
     return Buffer.concat(chunks)
 }
 
-const handler = async (sock, msg, { chat, userName }) => {
+const handler = async (sock, msg, {
+    chat,
+    userName,
+    args
+}) => {
     let input
     let output
 
@@ -92,6 +96,14 @@ const handler = async (sock, msg, { chat, userName }) => {
                 text: '*𝘙𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘢 𝘶𝘯 𝘴𝘵𝘪𝘤𝘬𝘦𝘳 𝘤𝘰𝘯 .𝘸𝘮.*'
             }, { quoted: msg })
         }
+
+        // Si escriben texto, utiliza ese texto.
+        // Si no escriben nada, utiliza el nombre de WhatsApp.
+        const autor = args?.length
+            ? args.join(' ').trim()
+            : userName || msg.pushName || 'Usuario'
+
+        if (!autor) return
 
         await sock.sendMessage(chat, {
             react: { text: '🔥', key: msg.key }
@@ -108,7 +120,7 @@ const handler = async (sock, msg, { chat, userName }) => {
         const img = new webp.Image()
         await img.load(input)
 
-        img.exif = crearExif(userName || msg.pushName || 'Usuario')
+        img.exif = crearExif(autor)
 
         await img.save(output)
 
