@@ -14,7 +14,30 @@ globalThis.plugins = plugins
 globalThis.subBots ||= new Map()
 const subBots = globalThis.subBots
 
-globalThis.privateModes ||= new Map()
+import path from 'node:path'
+
+const PRIVATE_MODES_FILE = './database/privateModes.json'
+
+if (!fs.existsSync('./database')) {
+    fs.mkdirSync('./database', { recursive: true })
+}
+
+let savedPrivateModes = {}
+
+try {
+    if (fs.existsSync(PRIVATE_MODES_FILE)) {
+        savedPrivateModes = JSON.parse(
+            fs.readFileSync(PRIVATE_MODES_FILE, 'utf8')
+        )
+    }
+} catch (error) {
+    console.error('[PRIVATE MODES]', error)
+}
+
+globalThis.privateModes = new Map(
+    Object.entries(savedPrivateModes)
+)
+
 const privateModes = globalThis.privateModes
 
 const registeredSockets = new WeakSet()
