@@ -1,9 +1,8 @@
 
 import { startSubBot } from '../lib/subbots.js'
+import { sendCopyButtons } from 'baileys-buttons'
 
 function normalizePhone(input = '') {
-    // Acepta espacios, +, guiones, paréntesis y otros separadores.
-    // WhatsApp utiliza el número internacional sin el signo +.
     return String(input).replace(/\D/g, '')
 }
 
@@ -56,7 +55,9 @@ const handler = async (sock, msg, {
             })
         })
 
-        await sock.sendMessage(chat, {
+        const code = result.code
+
+        await sendCopyButtons(sock, chat, {
             text:
                 '╭━━〔 *VINCULACIÓN VIP BOT* 〕━━╮\n' +
                 '┃\n' +
@@ -66,15 +67,18 @@ const handler = async (sock, msg, {
                 '┃ 2. Entra en Dispositivos vinculados.\n' +
                 '┃ 3. Selecciona Vincular dispositivo.\n' +
                 '┃ 4. Elige Vincular con número de teléfono.\n' +
-                '┃ 5. Introduce el código del siguiente mensaje.\n' +
+                '┃ 5. Introduce el siguiente código:\n' +
+                '┃\n' +
+                `┃ 🔑 *${code}*\n` +
                 '┃\n' +
                 '┃ ⏳ Completa la vinculación antes de que expire.\n' +
-                '╰━━━━━━━━━━━━━━━━━━━━╯'
-        })
-
-        // Mensaje separado: únicamente el código.
-        await sock.sendMessage(chat, {
-            text: result.code
+                '╰━━━━━━━━━━━━━━━━━━━━╯',
+            buttons: [
+                {
+                    displayText: 'Copiar código 📋',
+                    copyCode: code
+                }
+            ]
         })
 
         await react('✅')
