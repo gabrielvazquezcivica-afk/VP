@@ -14,7 +14,6 @@ globalThis.plugins = plugins
 globalThis.subBots ||= new Map()
 const subBots = globalThis.subBots
 
-// Estado privado independiente por sesión
 globalThis.privateModes ||= new Map()
 const privateModes = globalThis.privateModes
 
@@ -22,6 +21,7 @@ const registeredSockets = new WeakSet()
 
 const PREFIX = '.'
 
+// Obtener texto del mensaje
 function getMessageText(message) {
     if (!message) return ''
 
@@ -35,6 +35,7 @@ function getMessageText(message) {
     )
 }
 
+// Decodificar JID
 function decodeJid(jid = '') {
     if (!jid) return jid
 
@@ -49,6 +50,7 @@ function decodeJid(jid = '') {
     return jid
 }
 
+// Obtener ID del bot
 function getBotId(sock, botInfo = {}) {
     return String(
         botInfo.id ||
@@ -57,6 +59,7 @@ function getBotId(sock, botInfo = {}) {
     )
 }
 
+// Obtener propietarios de la sesión
 function getOwnerJids(sock) {
     return new Set([
         sock.user?.id,
@@ -64,6 +67,39 @@ function getOwnerJids(sock) {
     ].filter(Boolean).map(decodeJid))
 }
 
+// Mostrar error detallado
+function showError(title, error, info = {}) {
+    console.log('')
+    console.log(chalk.bgRed.white.bold(` ${title} `))
+    console.log(chalk.red('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
+
+    if (info.bot) {
+        console.log(chalk.yellow('Bot:'), info.bot)
+    }
+
+    if (info.plugin) {
+        console.log(chalk.yellow('Plugin:'), info.plugin)
+    }
+
+    if (info.command) {
+        console.log(chalk.yellow('Comando:'), info.command)
+    }
+
+    if (info.user) {
+        console.log(chalk.yellow('Usuario:'), info.user)
+    }
+
+    if (info.group) {
+        console.log(chalk.yellow('Grupo:'), info.group)
+    }
+
+    console.log(chalk.red('Error:'), error?.message || error)
+    console.log(chalk.gray(error?.stack || 'Sin stack disponible'))
+    console.log(chalk.red('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
+    console.log('')
+}
+
+// Cargar plugins
 async function loadPlugins() {
     const pluginsDir = path.resolve('./plugins')
 
@@ -72,6 +108,14 @@ async function loadPlugins() {
     }
 
     plugins.clear()
+
+    const loadedPlugins = new Map()
+    let totalCommands = 0
+    let totalErrors = 0
+
+    console.log('')
+    console.log(chalk.bgGreen.black.bold(' CARGANDO PLUGINS '))
+    console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
 
     async function scan(dir) {
         const files = fs.readdirSync(dir, {
@@ -103,7 +147,14 @@ async function loadPlugins() {
                     imported.Handler ||
                     imported.handler
 
-                if (typeof plugin !== 'function') continue
+                if (typeof plugin !== 'function') {
+                    console.log(
+                        chalk.yellow('[SKIP]'),
+                        file.name,
+                        chalk.gray('No exporta una función válida')
+                    )
+                    continue
+                }
 
                 const commands = Array.isArray(plugin.command)
                     ? plugin.command
@@ -111,39 +162,97 @@ async function loadPlugins() {
                         ? plugin.help
                         : []
 
-                for (const command of commands) {
-                    if (typeof command !== 'string') continue
-                    plugins.set(command.toLowerCase(), plugin)
+                const validCommands = commands.filter(
+                    command => typeof command === 'string'
+                )
+
+                for (const command of validCommands) {
+                    const normalized = command.toLowerCase()
+
+                    if (plugins.has(normalized)) {
+                        console.log(
+                            chalk.yellow('[DUPLICADO]'),
+                            chalk.white(normalized),
+                            chalk.gray(`en ${file.name}`)
+                        )
+                    }
+
+                    plugins.set(normalized, plugin)
+                    totalCommands++
                 }
 
+                const relativePath = path.relative(pluginsDir, fullPath)
+
+                loadedPlugins.set(relativePath, validCommands)
+
                 console.log(
-                    chalk.green('[PLUGIN]'),
-                    chalk.white(file.name),
-                    chalk.gray(`(${commands.join(', ')})`)
+                    chalk.green('[OK]'),
+                    chalk.white(relativePath),
+                    chalk.gray(`(${validCommands.length} comandos)`)
                 )
 
             } catch (error) {
-                console.log(
-                    chalk.red(`[PLUGIN ERROR] ${file.name}:`),
-                    error.message
-                )
+                totalErrors++
+
+                showError('ERROR AL CARGAR PLUGIN', error, {
+                    plugin: file.name
+                })
             }
         }
     }
 
     await scan(pluginsDir)
 
+    // Mostrar todos los comandos
+    console.log('')
+    console.log(chalk.bgBlue.white.bold(' COMANDOS DISPONIBLES '))
+    console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
+
+    for (const [plugin, commands] of loadedPlugins) {
+        console.log('')
+        console.log(chalk.cyan.bold(`◈ ${plugin}`))
+
+        if (!commands.length) {
+            console.log(chalk.gray('  Sin comandos'))
+            continue
+        }
+
+        console.log(
+            chalk.white(
+                '  ' + commands.map(command => `${PREFIX}${command}`).join('  ')
+            )
+        )
+    }
+
+    console.log('')
+    console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
     console.log(
-        chalk.green(`\n[PLUGINS] ${plugins.size} comandos cargados.\n`)
+        chalk.green('Plugins:'),
+        chalk.white(loadedPlugins.size),
+        chalk.gray('|'),
+        chalk.green('Comandos registrados:'),
+        chalk.white(plugins.size),
+        chalk.gray('|'),
+        chalk.red('Errores:'),
+        chalk.white(totalErrors)
     )
+    console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
+    console.log('')
 }
 
+// Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
     if (update.type !== 'notify') return
 
     const messages = update.messages || []
 
     for (const msg of messages) {
+        let command = ''
+        let sender = ''
+        let userName = ''
+        let groupName = 'Chat privado'
+        let botId = getBotId(sock, botInfo)
+
         try {
             if (!msg.message) continue
 
@@ -156,15 +265,15 @@ async function handleMessages(sock, update, botInfo = {}) {
             if (!text.startsWith(PREFIX)) continue
 
             const args = text.slice(PREFIX.length).trim().split(/\s+/)
-            const command = (args.shift() || '').toLowerCase()
+
+            command = (args.shift() || '').toLowerCase()
             const commandText = args.join(' ')
 
             if (!command) continue
 
-            const botId = getBotId(sock, botInfo)
             const ownerJids = getOwnerJids(sock)
 
-            const sender = msg.key.fromMe
+            sender = msg.key.fromMe
                 ? decodeJid(sock.user?.id || '')
                 : decodeJid(
                     msg.key.participant || msg.key.remoteJid
@@ -175,21 +284,27 @@ async function handleMessages(sock, update, botInfo = {}) {
 
             const privateMode = privateModes.get(botId) === true
 
-            // En modo privado, ignorar todos los comandos ajenos
-            // El dueño todavía puede ejecutar .modopv para desactivarlo
             if (privateMode && !isOwner) continue
 
             const plugin = plugins.get(command)
 
-            if (!plugin) continue
+            if (!plugin) {
+                console.log(
+                    chalk.red('[UNKNOWN COMMAND]'),
+                    chalk.white(`Bot: ${botId}`),
+                    chalk.gray('|'),
+                    chalk.yellow(`Usuario: ${msg.pushName || sender}`),
+                    chalk.gray('|'),
+                    chalk.magenta(`Comando: ${PREFIX}${command}`)
+                )
+                continue
+            }
 
             const isGroup = chat.endsWith('@g.us')
 
-            const userName =
+            userName =
                 msg.pushName ||
                 sender.split('@')[0]
-
-            let groupName = 'Chat privado'
 
             if (isGroup) {
                 try {
@@ -211,56 +326,69 @@ async function handleMessages(sock, update, botInfo = {}) {
                 chalk.magenta(`Comando: ${PREFIX}${command}`)
             )
 
-            await plugin(sock, msg, {
-                command,
-                args,
-                text: commandText,
-                prefix: PREFIX,
-                chat,
-                sender,
-                userName,
-                groupName,
-                isGroup,
-                isOwner,
+            try {
+                await plugin(sock, msg, {
+                    command,
+                    args,
+                    text: commandText,
+                    prefix: PREFIX,
+                    chat,
+                    sender,
+                    userName,
+                    groupName,
+                    isGroup,
+                    isOwner,
 
-                privateMode,
+                    privateMode,
 
-                setPrivateMode: value => {
-                    if (!isOwner) return false
+                    setPrivateMode: value => {
+                        if (!isOwner) return false
 
-                    if (value) {
-                        privateModes.set(botId, true)
-                    } else {
-                        privateModes.delete(botId)
-                    }
+                        if (value) {
+                            privateModes.set(botId, true)
+                        } else {
+                            privateModes.delete(botId)
+                        }
 
-                    return true
-                },
+                        return true
+                    },
 
-                plugins,
-                subBots,
+                    plugins,
+                    subBots,
 
-                getSubBots: () => [
-                    ...subBots.values()
-                ],
+                    getSubBots: () => [
+                        ...subBots.values()
+                    ],
 
-                getSubBot: phone =>
-                    subBots.get(
-                        String(phone).replace(/\D/g, '')
-                    ) || null,
+                    getSubBot: phone =>
+                        subBots.get(
+                            String(phone).replace(/\D/g, '')
+                        ) || null,
 
-                botInfo
-            })
+                    botInfo
+                })
+
+            } catch (error) {
+                showError('ERROR AL EJECUTAR COMANDO', error, {
+                    bot: botId,
+                    command: `${PREFIX}${command}`,
+                    user: userName,
+                    group: groupName
+                })
+            }
 
         } catch (error) {
-            console.log(
-                chalk.red('[MESSAGE ERROR]'),
-                error.stack || error.message
-            )
+            showError('ERROR AL PROCESAR MENSAJE', error, {
+                bot: botId,
+                command: command ? `${PREFIX}${command}` : 'Desconocido',
+                user: userName || sender || 'Desconocido',
+                group: groupName
+            })
         }
     }
 }
 
+// Registrar socket
 function registerSocket(sock, botInfo = {}) {
     if (!sock || registeredSockets.has(sock)) {
         return sock
@@ -299,6 +427,7 @@ function registerSocket(sock, botInfo = {}) {
 
 globalThis.registerSocket = registerSocket
 
+// Registrar subbots
 function registerSubBot(subSock, id) {
     registerSocket(subSock, {
         id,
@@ -307,6 +436,7 @@ function registerSubBot(subSock, id) {
     })
 }
 
+// Iniciar VIP BOT
 async function startBot() {
     await loadPlugins()
 
@@ -326,8 +456,5 @@ async function startBot() {
 }
 
 startBot().catch(error => {
-    console.error(
-        chalk.red('[START ERROR]'),
-        error.stack || error.message
-    )
+    showError('ERROR AL INICIAR VIP BOT', error)
 })
