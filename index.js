@@ -1,6 +1,5 @@
 
 import { jidDecode } from '@whiskeysockets/baileys'
-
 import chalk from 'chalk'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,20 +8,20 @@ import { pathToFileURL } from 'node:url'
 import { connect } from './lib/connection.js'
 import { restoreSubBots } from './lib/subbots.js'
 
-// Plugins
 const plugins = new Map()
 globalThis.plugins = plugins
 
-// Administrador compartido de subbots
 globalThis.subBots ||= new Map()
 const subBots = globalThis.subBots
 
-// Evita registrar dos veces el mismo socket
+// Estado privado independiente por sesión
+globalThis.privateModes ||= new Map()
+const privateModes = globalThis.privateModes
+
 const registeredSockets = new WeakSet()
 
 const PREFIX = '.'
 
-// Obtener texto del mensaje
 function getMessageText(message) {
     if (!message) return ''
 
@@ -36,7 +35,6 @@ function getMessageText(message) {
     )
 }
 
-// Decodificar JID
 function decodeJid(jid = '') {
     if (!jid) return jid
 
@@ -51,7 +49,21 @@ function decodeJid(jid = '') {
     return jid
 }
 
-// Cargar plugins
+function getBotId(sock, botInfo = {}) {
+    return String(
+        botInfo.id ||
+        decodeJid(sock.user?.id || '') ||
+        'principal'
+    )
+}
+
+function getOwnerJids(sock) {
+    return new Set([
+        sock.user?.id,
+        sock.user?.lid
+    ].filter(Boolean).map(decodeJid))
+}
+
 async function loadPlugins() {
     const pluginsDir = path.resolve('./plugins')
 
@@ -101,7 +113,6 @@ async function loadPlugins() {
 
                 for (const command of commands) {
                     if (typeof command !== 'string') continue
-
                     plugins.set(command.toLowerCase(), plugin)
                 }
 
@@ -127,9 +138,7 @@ async function loadPlugins() {
     )
 }
 
-// Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
-    // Ignorar historial y mensajes antiguos
     if (update.type !== 'notify') return
 
     const messages = update.messages || []
@@ -144,19 +153,35 @@ async function handleMessages(sock, update, botInfo = {}) {
 
             const text = getMessageText(msg.message).trim()
 
-            // Ignorar mensajes normales
             if (!text.startsWith(PREFIX)) continue
 
             const args = text.slice(PREFIX.length).trim().split(/\s+/)
-
             const command = (args.shift() || '').toLowerCase()
             const commandText = args.join(' ')
 
             if (!command) continue
 
-            const sender = decodeJid(
-                msg.key.participant || msg.key.remoteJid
-            )
+            const botId = getBotId(sock, botInfo)
+            const ownerJids = getOwnerJids(sock)
+
+            const sender = msg.key.fromMe
+                ? decodeJid(sock.user?.id || '')
+                : decodeJid(
+                    msg.key.participant || msg.key.remoteJid
+                )
+
+            const isOwner =
+                msg.key.fromMe || ownerJids.has(sender)
+
+            const privateMode = privateModes.get(botId) === true
+
+            // En modo privado, ignorar todos los comandos ajenos
+            // El dueño todavía puede ejecutar .modopv para desactivarlo
+            if (privateMode && !isOwner) continue
+
+            const plugin = plugins.get(command)
+
+            if (!plugin) continue
 
             const isGroup = chat.endsWith('@g.us')
 
@@ -174,12 +199,6 @@ async function handleMessages(sock, update, botInfo = {}) {
                     groupName = 'Grupo'
                 }
             }
-
-            const plugin = plugins.get(command)
-
-            if (!plugin) continue
-
-            const botId = botInfo.id || 'principal'
 
             console.log(
                 chalk.cyan('[COMMAND]'),
@@ -202,6 +221,21 @@ async function handleMessages(sock, update, botInfo = {}) {
                 userName,
                 groupName,
                 isGroup,
+                isOwner,
+
+                privateMode,
+
+                setPrivateMode: value => {
+                    if (!isOwner) return false
+
+                    if (value) {
+                        privateModes.set(botId, true)
+                    } else {
+                        privateModes.delete(botId)
+                    }
+
+                    return true
+                },
 
                 plugins,
                 subBots,
@@ -227,7 +261,6 @@ async function handleMessages(sock, update, botInfo = {}) {
     }
 }
 
-// Registrar socket principal o subbot
 function registerSocket(sock, botInfo = {}) {
     if (!sock || registeredSockets.has(sock)) {
         return sock
@@ -264,10 +297,8 @@ function registerSocket(sock, botInfo = {}) {
     return sock
 }
 
-// Disponible para plugins y subbots
 globalThis.registerSocket = registerSocket
 
-// Registrar subbots restaurados
 function registerSubBot(subSock, id) {
     registerSocket(subSock, {
         id,
@@ -276,19 +307,15 @@ function registerSubBot(subSock, id) {
     })
 }
 
-// Iniciar VIP BOT
 async function startBot() {
-    // 1. Cargar plugins
     await loadPlugins()
 
-    // 2. Restaurar sesiones de subbots
     console.log(
         chalk.yellow('\n[SUBBOTS] Revisando sesiones guardadas...\n')
     )
 
     await restoreSubBots(registerSubBot)
 
-    // 3. Conectar bot principal
     await connect(sock => {
         registerSocket(sock, {
             id: 'principal',
