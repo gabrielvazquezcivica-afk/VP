@@ -14,35 +14,56 @@ globalThis.plugins = plugins
 globalThis.subBots ||= new Map()
 const subBots = globalThis.subBots
 
-import path from 'node:path'
+const PREFIX = '.'
+const DATABASE_DIR = './database'
+const PRIVATE_MODES_FILE = path.join(DATABASE_DIR, 'privateModes.json')
 
-const PRIVATE_MODES_FILE = './database/privateModes.json'
-
-if (!fs.existsSync('./database')) {
-    fs.mkdirSync('./database', { recursive: true })
+if (!fs.existsSync(DATABASE_DIR)) {
+    fs.mkdirSync(DATABASE_DIR, { recursive: true })
 }
 
-let savedPrivateModes = {}
+// Cargar estados privados guardados
+function loadPrivateModes() {
+    try {
+        if (!fs.existsSync(PRIVATE_MODES_FILE)) {
+            fs.writeFileSync(PRIVATE_MODES_FILE, '{}')
+            return new Map()
+        }
 
-try {
-    if (fs.existsSync(PRIVATE_MODES_FILE)) {
-        savedPrivateModes = JSON.parse(
+        const data = JSON.parse(
             fs.readFileSync(PRIVATE_MODES_FILE, 'utf8')
         )
+
+        return new Map(
+            Object.entries(data).filter(([, value]) => value === true)
+        )
+    } catch (error) {
+        console.error('[PRIVATE MODES LOAD]', error)
+        return new Map()
     }
-} catch (error) {
-    console.error('[PRIVATE MODES]', error)
 }
 
-globalThis.privateModes = new Map(
-    Object.entries(savedPrivateModes)
-)
-
+globalThis.privateModes = loadPrivateModes()
 const privateModes = globalThis.privateModes
 
-const registeredSockets = new WeakSet()
+// Guardar estados privados
+function savePrivateModes() {
+    try {
+        const data = Object.fromEntries(privateModes)
 
-const PREFIX = '.'
+        fs.writeFileSync(
+            PRIVATE_MODES_FILE,
+            JSON.stringify(data, null, 2)
+        )
+
+        return true
+    } catch (error) {
+        console.error('[PRIVATE MODES SAVE]', error)
+        return false
+    }
+}
+
+const registeredSockets = new WeakSet()
 
 // Obtener texto del mensaje
 function getMessageText(message) {
@@ -90,31 +111,17 @@ function getOwnerJids(sock) {
     ].filter(Boolean).map(decodeJid))
 }
 
-// Mostrar error detallado
+// Mostrar errores detallados
 function showError(title, error, info = {}) {
     console.log('')
     console.log(chalk.bgRed.white.bold(` ${title} `))
     console.log(chalk.red('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
 
-    if (info.bot) {
-        console.log(chalk.yellow('Bot:'), info.bot)
-    }
-
-    if (info.plugin) {
-        console.log(chalk.yellow('Plugin:'), info.plugin)
-    }
-
-    if (info.command) {
-        console.log(chalk.yellow('Comando:'), info.command)
-    }
-
-    if (info.user) {
-        console.log(chalk.yellow('Usuario:'), info.user)
-    }
-
-    if (info.group) {
-        console.log(chalk.yellow('Grupo:'), info.group)
-    }
+    if (info.bot) console.log(chalk.yellow('Bot:'), info.bot)
+    if (info.plugin) console.log(chalk.yellow('Plugin:'), info.plugin)
+    if (info.command) console.log(chalk.yellow('Comando:'), info.command)
+    if (info.user) console.log(chalk.yellow('Usuario:'), info.user)
+    if (info.group) console.log(chalk.yellow('Grupo:'), info.group)
 
     console.log(chalk.red('Error:'), error?.message || error)
     console.log(chalk.gray(error?.stack || 'Sin stack disponible'))
@@ -133,7 +140,6 @@ async function loadPlugins() {
     plugins.clear()
 
     const loadedPlugins = new Map()
-    let totalCommands = 0
     let totalErrors = 0
 
     console.log('')
@@ -201,7 +207,6 @@ async function loadPlugins() {
                     }
 
                     plugins.set(normalized, plugin)
-                    totalCommands++
                 }
 
                 const relativePath = path.relative(pluginsDir, fullPath)
@@ -226,7 +231,6 @@ async function loadPlugins() {
 
     await scan(pluginsDir)
 
-    // Mostrar todos los comandos
     console.log('')
     console.log(chalk.bgBlue.white.bold(' COMANDOS DISPONIBLES '))
     console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
@@ -274,7 +278,7 @@ async function handleMessages(sock, update, botInfo = {}) {
         let sender = ''
         let userName = ''
         let groupName = 'Chat privado'
-        let botId = getBotId(sock, botInfo)
+        const botId = getBotId(sock, botInfo)
 
         try {
             if (!msg.message) continue
@@ -307,6 +311,7 @@ async function handleMessages(sock, update, botInfo = {}) {
 
             const privateMode = privateModes.get(botId) === true
 
+            // Si el modo privado está activo, ignora a los demás
             if (privateMode && !isOwner) continue
 
             const plugin = plugins.get(command)
@@ -373,6 +378,7 @@ async function handleMessages(sock, update, botInfo = {}) {
                             privateModes.delete(botId)
                         }
 
+                        savePrivateModes()
                         return true
                     },
 
@@ -424,7 +430,7 @@ function registerSocket(sock, botInfo = {}) {
     })
 
     sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-        const botId = botInfo.id || 'VIP BOT'
+        const botId = getBotId(sock, botInfo)
 
         if (connection === 'open') {
             console.log(
@@ -462,6 +468,11 @@ function registerSubBot(subSock, id) {
 // Iniciar VIP BOT
 async function startBot() {
     await loadPlugins()
+
+    console.log(
+        chalk.yellow('\n[PRIVATE MODE] Estados recuperados:'),
+        chalk.white(privateModes.size)
+    )
 
     console.log(
         chalk.yellow('\n[SUBBOTS] Revisando sesiones guardadas...\n')
