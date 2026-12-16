@@ -1,4 +1,3 @@
-
 {
   "name": "vip-bot",
   "version": "1.0.0",
@@ -13,6 +12,7 @@
     "@whiskeysockets/baileys": "7.2.2",
     "baileys-buttons": "latest",
     "chalk": "^5.4.1",
+    "node-webpmux": "latest",
     "pino": "^9.6.0",
     "qrcode-terminal": "^0.12.0"
   }
