@@ -137,24 +137,6 @@ handler.run = async (sock, m) => {
     'remove'
 )
 
-                if (Array.isArray(resultado)) {
-                    const correcto = resultado.some(r =>
-                        String(r.status) === '200' ||
-                        String(r.status) === '201'
-                    )
-
-                    if (correcto) aceptados++
-                    else fallidos++
-                } else {
-                    aceptados++
-                }
-
-            } catch (error) {
-                console.error(`[KICKALL] Error con ${jid}:`, error)
-                fallidos++
-            }
-        }
-
         // Resultado final.
         await sock.sendMessage(chat, {
             text:
