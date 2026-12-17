@@ -34,33 +34,49 @@ function cargarDB() {
             fs.writeFileSync(DB_FILE, '{}')
         }
 
-        return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
-    } catch {
+        return JSON.parse(
+            fs.readFileSync(DB_FILE, 'utf8')
+        )
+    } catch (error) {
+        console.error('[MUTE DATABASE]', error)
         return {}
     }
 }
 
 function guardarDB(db) {
     fs.mkdirSync(DB_DIR, { recursive: true })
-    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
+
+    fs.writeFileSync(
+        DB_FILE,
+        JSON.stringify(db, null, 2)
+    )
 }
 
 handler.run = async (sock, m, { chat, sender, command }) => {
     try {
-        if (!chat.endsWith('@g.us')) return
+        if (!chat.endsWith('@g.us')) {
+            await sock.sendMessage(chat, {
+                text: '❌ 𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.'
+            }, { quoted: m })
+            return
+        }
 
         const metadata = await sock.groupMetadata(chat)
         const participantes = metadata.participants || []
 
-        const actor = participantes.find(p =>
+        const usuarioInfo = participantes.find(p =>
             obtenerIds(p).includes(normalizarJid(sender))
         )
 
         const esAdmin =
-            actor?.admin === 'admin' ||
-            actor?.admin === 'superadmin'
+            usuarioInfo?.admin === 'admin' ||
+            usuarioInfo?.admin === 'superadmin'
 
         if (!esAdmin) {
+            await sock.sendMessage(chat, {
+                text: '🥶 𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.'
+            }, { quoted: m })
+
             await sock.sendMessage(chat, {
                 react: { text: '🥶', key: m.key }
             })
@@ -82,6 +98,10 @@ handler.run = async (sock, m, { chat, sender, command }) => {
             botInfo?.admin === 'superadmin'
 
         if (!botEsAdmin) {
+            await sock.sendMessage(chat, {
+                text: '🌵 𝘕𝘦𝘤𝘦𝘴𝘪𝘵𝘰 𝘴𝘦𝘳 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳 𝘱𝘢𝘳𝘢 𝘱𝘰𝘥𝘦𝘳 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.'
+            }, { quoted: m })
+
             await sock.sendMessage(chat, {
                 react: { text: '🌵', key: m.key }
             })
@@ -113,7 +133,7 @@ handler.run = async (sock, m, { chat, sender, command }) => {
 
         if (!targetInfo) {
             await sock.sendMessage(chat, {
-                text: '❌ 𝘕𝘰 𝘴𝘦 𝘦𝘯𝘤𝘰𝘯𝘵𝘳𝘰́ 𝘢 𝘦𝘴𝘦 𝘶𝘴𝘶𝘢𝘳𝘪𝘰.'
+                text: '❌ 𝘕𝘰 𝘴𝘦 𝘦𝘯𝘤𝘰𝘯𝘵𝘳𝘰́ 𝘢 𝘦𝘴𝘦 𝘶𝘴𝘶𝘢𝘳𝘪𝘰 𝘦𝘯 𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.'
             }, { quoted: m })
             return
         }
