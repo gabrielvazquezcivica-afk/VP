@@ -131,13 +131,11 @@ handler.run = async (sock, m) => {
         let aceptados = 0
         let fallidos = 0
 
-        for (const jid of objetivos) {
-            try {
-                const resultado = await sock.groupParticipantsUpdate(
-                    chat,
-                    [jid],
-                    'remove'
-                )
+        const resultado = await sock.groupParticipantsUpdate(
+    chat,
+    objetivos,
+    'remove'
+)
 
                 if (Array.isArray(resultado)) {
                     const correcto = resultado.some(r =>
