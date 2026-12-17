@@ -17,12 +17,12 @@ const subBots = globalThis.subBots
 const PREFIX = '.'
 const DATABASE_DIR = './database'
 const PRIVATE_MODES_FILE = path.join(DATABASE_DIR, 'privateModes.json')
+const MUTED_USERS_FILE = path.join(DATABASE_DIR, 'mutedUsers.json')
 
 if (!fs.existsSync(DATABASE_DIR)) {
     fs.mkdirSync(DATABASE_DIR, { recursive: true })
 }
 
-// Cargar estados privados guardados
 function loadPrivateModes() {
     try {
         if (!fs.existsSync(PRIVATE_MODES_FILE)) {
@@ -46,7 +46,6 @@ function loadPrivateModes() {
 globalThis.privateModes = loadPrivateModes()
 const privateModes = globalThis.privateModes
 
-// Guardar estados privados
 function savePrivateModes() {
     try {
         const data = Object.fromEntries(privateModes)
@@ -63,9 +62,27 @@ function savePrivateModes() {
     }
 }
 
+function normalizarJid(jid = '') {
+    return String(jid).replace(/:\d+@/, '@').trim()
+}
+
+function cargarUsuariosSilenciados() {
+    try {
+        if (!fs.existsSync(MUTED_USERS_FILE)) {
+            fs.writeFileSync(MUTED_USERS_FILE, '{}')
+        }
+
+        return JSON.parse(
+            fs.readFileSync(MUTED_USERS_FILE, 'utf8')
+        )
+    } catch (error) {
+        console.error('[MUTE DATABASE]', error)
+        return {}
+    }
+}
+
 const registeredSockets = new WeakSet()
 
-// Obtener texto del mensaje
 function getMessageText(message) {
     if (!message) return ''
 
@@ -79,7 +96,6 @@ function getMessageText(message) {
     )
 }
 
-// Decodificar JID
 function decodeJid(jid = '') {
     if (!jid) return jid
 
@@ -94,7 +110,6 @@ function decodeJid(jid = '') {
     return jid
 }
 
-// Obtener ID del bot
 function getBotId(sock, botInfo = {}) {
     return String(
         botInfo.id ||
@@ -103,7 +118,6 @@ function getBotId(sock, botInfo = {}) {
     )
 }
 
-// Obtener propietarios de la sesión
 function getOwnerJids(sock) {
     return new Set([
         sock.user?.id,
@@ -111,7 +125,6 @@ function getOwnerJids(sock) {
     ].filter(Boolean).map(decodeJid))
 }
 
-// Mostrar errores detallados
 function showError(title, error, info = {}) {
     console.log('')
     console.log(chalk.bgRed.white.bold(` ${title} `))
@@ -129,7 +142,6 @@ function showError(title, error, info = {}) {
     console.log('')
 }
 
-// Cargar plugins
 async function loadPlugins() {
     const pluginsDir = path.resolve('./plugins')
 
@@ -172,29 +184,28 @@ async function loadPlugins() {
                 const imported = await import(fileUrl)
 
                 const exported =
-    imported.default ||
-    imported.Handler ||
-    imported.handler
+                    imported.default ||
+                    imported.Handler ||
+                    imported.handler
 
-const plugin = typeof exported === 'function'
-    ? exported
-    : typeof exported?.run === 'function'
-        ? exported.run
-        : null
+                const plugin = typeof exported === 'function'
+                    ? exported
+                    : typeof exported?.run === 'function'
+                        ? exported.run
+                        : null
 
-if (!plugin) {
-    console.log(
-        chalk.yellow('[SKIP]'),
-        file.name,
-        chalk.gray('No exporta una función ni handler.run válido')
-    )
-    continue
-}
+                if (!plugin) {
+                    console.log(
+                        chalk.yellow('[SKIP]'),
+                        file.name,
+                        chalk.gray('No exporta una función ni handler.run válido')
+                    )
+                    continue
+                }
 
-// Conservar los datos del handler original
-if (exported && typeof exported === 'object') {
-    Object.assign(plugin, exported)
-}
+                if (exported && typeof exported === 'object') {
+                    Object.assign(plugin, exported)
+                }
 
                 const commands = Array.isArray(plugin.command)
                     ? plugin.command
@@ -278,7 +289,6 @@ if (exported && typeof exported === 'object') {
     console.log('')
 }
 
-// Procesar mensajes
 async function handleMessages(sock, update, botInfo = {}) {
     if (update.type !== 'notify') return
 
@@ -298,6 +308,36 @@ async function handleMessages(sock, update, botInfo = {}) {
 
             if (!chat || chat === 'status@broadcast') continue
 
+            sender = msg.key.fromMe
+                ? decodeJid(sock.user?.id || '')
+                : decodeJid(
+                    msg.key.participant || msg.key.remoteJid
+                )
+
+            // BLOQUEO DE USUARIOS SILENCIADOS
+            if (chat.endsWith('@g.us') && !msg.key.fromMe) {
+                const dbMute = cargarUsuariosSilenciados()
+                const idsSilenciados = dbMute[chat] || []
+
+                const silenciado = idsSilenciados.some(id =>
+                    normalizarJid(id) === normalizarJid(sender) ||
+                    normalizarJid(id) === normalizarJid(msg.key.participant)
+                )
+
+                if (silenciado) {
+                    await sock.sendMessage(chat, {
+                        delete: msg.key
+                    }).catch(error => {
+                        console.log(
+                            chalk.red('[MUTE DELETE]'),
+                            error?.message || error
+                        )
+                    })
+
+                    continue
+                }
+            }
+
             const text = getMessageText(msg.message).trim()
 
             if (!text.startsWith(PREFIX)) continue
@@ -311,18 +351,11 @@ async function handleMessages(sock, update, botInfo = {}) {
 
             const ownerJids = getOwnerJids(sock)
 
-            sender = msg.key.fromMe
-                ? decodeJid(sock.user?.id || '')
-                : decodeJid(
-                    msg.key.participant || msg.key.remoteJid
-                )
-
             const isOwner =
                 msg.key.fromMe || ownerJids.has(sender)
 
             const privateMode = privateModes.get(botId) === true
 
-            // Si el modo privado está activo, ignora a los demás
             if (privateMode && !isOwner) continue
 
             const plugin = plugins.get(command)
@@ -428,7 +461,6 @@ async function handleMessages(sock, update, botInfo = {}) {
     }
 }
 
-// Registrar socket
 function registerSocket(sock, botInfo = {}) {
     if (!sock || registeredSockets.has(sock)) {
         return sock
@@ -467,7 +499,6 @@ function registerSocket(sock, botInfo = {}) {
 
 globalThis.registerSocket = registerSocket
 
-// Registrar subbots
 function registerSubBot(subSock, id) {
     registerSocket(subSock, {
         id,
@@ -476,7 +507,6 @@ function registerSubBot(subSock, id) {
     })
 }
 
-// Iniciar VIP BOT
 async function startBot() {
     await loadPlugins()
 
