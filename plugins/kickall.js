@@ -44,9 +44,13 @@ handler.run = async (sock, m) => {
             usuarioInfo?.admin === 'superadmin'
 
         if (!esAdmin) {
-            return sock.sendMessage(chat, {
-                text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
-            }, { quoted: m })
+            await sock.sendMessage(chat, {
+                react: {
+                    text: '🔮',
+                    key: m.key
+                }
+            })
+            return
         }
 
         // Identificar al bot.
@@ -73,9 +77,13 @@ handler.run = async (sock, m) => {
             botInfo.admin === 'superadmin'
 
         if (!botEsAdmin) {
-            return sock.sendMessage(chat, {
-                text: '*𝘕𝘦𝘤𝘦𝘴𝘪𝘵𝘰 𝘴𝘦𝘳 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳 𝘱𝘢𝘳𝘢 𝘦𝘹𝘱𝘶𝘭𝘴𝘢𝘳 𝘱𝘢𝘳𝘵𝘪𝘤𝘪𝘱𝘢𝘯𝘵𝘦𝘴.*'
-            }, { quoted: m })
+            await sock.sendMessage(chat, {
+                react: {
+                    text: '🎄',
+                    key: m.key
+                }
+            })
+            return
         }
 
         // Identificar al creador.
@@ -116,7 +124,7 @@ handler.run = async (sock, m) => {
 
         await sock.sendMessage(chat, {
             react: {
-                text: '🗑️',
+                text: '🎅🏻',
                 key: m.key
             }
         })
@@ -132,10 +140,10 @@ handler.run = async (sock, m) => {
         let fallidos = 0
 
         const resultado = await sock.groupParticipantsUpdate(
-    chat,
-    objetivos,
-    'remove'
-)
+            chat,
+            objetivos,
+            'remove'
+        )
 
         // Resultado final.
         await sock.sendMessage(chat, {
