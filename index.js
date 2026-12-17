@@ -171,19 +171,30 @@ async function loadPlugins() {
 
                 const imported = await import(fileUrl)
 
-                const plugin =
-                    imported.default ||
-                    imported.Handler ||
-                    imported.handler
+                const exported =
+    imported.default ||
+    imported.Handler ||
+    imported.handler
 
-                if (typeof plugin !== 'function') {
-                    console.log(
-                        chalk.yellow('[SKIP]'),
-                        file.name,
-                        chalk.gray('No exporta una función válida')
-                    )
-                    continue
-                }
+const plugin = typeof exported === 'function'
+    ? exported
+    : typeof exported?.run === 'function'
+        ? exported.run
+        : null
+
+if (!plugin) {
+    console.log(
+        chalk.yellow('[SKIP]'),
+        file.name,
+        chalk.gray('No exporta una función ni handler.run válido')
+    )
+    continue
+}
+
+// Conservar los datos del handler original
+if (exported && typeof exported === 'object') {
+    Object.assign(plugin, exported)
+}
 
                 const commands = Array.isArray(plugin.command)
                     ? plugin.command
