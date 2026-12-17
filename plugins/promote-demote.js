@@ -42,9 +42,26 @@ const handler = async (sock, m, { chat }) => {
       }, { quoted: m })
     }
 
-    const bot = buscarParticipante(sock.user?.id)
+    const botIds = [
+  sock.user?.id,
+  sock.user?.lid
+].filter(Boolean)
 
-    if (!bot?.admin) {
+const bot = participantes.find(p => {
+  const ids = [
+    p.id,
+    p.jid,
+    p.lid
+  ].filter(Boolean)
+
+  return ids.some(id =>
+    botIds.some(botId =>
+      limpiarJid(id) === limpiarJid(botId)
+    )
+  )
+})
+
+if (!bot?.admin) {
       await reaccion('❌')
       return sock.sendMessage(chat, {
         text: '*𝘕𝘦𝘤𝘦𝘴𝘪𝘵𝘰 𝘴𝘦𝘳 𝘢𝘥𝘮𝘪𝘯 𝘱𝘢𝘳𝘢 𝘳𝘦𝘢𝘭𝘪𝘻𝘢𝘳 𝘦𝘴𝘵𝘢 𝘢𝘤𝘤𝘪𝘰́𝘯.*'
