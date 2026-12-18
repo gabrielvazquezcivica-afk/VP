@@ -3,11 +3,12 @@ export default {
   command: ['reveal', 'viewonce', 'ver'],
   category: 'utils',
   run: async ({ msg, sock, args }) => {
+    const reply = (texto) =>
+        sock.sendMessage(msg.chat, {
+            text: texto
+        }, { quoted: msg })
+
     try {
-      const reply = (texto) =>
-  sock.sendMessage(msg.chat, {
-    text:texto
-  }, { quoted: msg })
 
       const quoted = msg.quoted
 
