@@ -1,4 +1,3 @@
-
 import { jidDecode } from '@whiskeysockets/baileys'
 import chalk from 'chalk'
 import fs from 'node:fs'
@@ -18,11 +17,78 @@ const PREFIX = '.'
 const DATABASE_DIR = './database'
 const PRIVATE_MODES_FILE = path.join(DATABASE_DIR, 'privateModes.json')
 const MUTED_USERS_FILE = path.join(DATABASE_DIR, 'mutedUsers.json')
+const MODADMIN_FILE = path.join(DATABASE_DIR, 'modoadmin.json')
 
 if (!fs.existsSync(DATABASE_DIR)) {
     fs.mkdirSync(DATABASE_DIR, { recursive: true })
 }
 
+const config = {
+    BOT_NAME: 'VIP BOT'
+}
+
+const cache = {
+    citados: new Map(),
+    groupMeta: new Map()
+}
+
+// ─── MENSAJE CITADO ───
+const sistema = async (sock, from, titulo = `${config.BOT_NAME} 🦈`) => {
+    const clave = `${from}-${titulo}`
+
+    if (cache.citados.has(clave)) {
+        return cache.citados.get(clave)
+    }
+
+    let nombreGrupo = 'Chat'
+    let thumbnail = null
+
+    try {
+        if (from.endsWith('@g.us')) {
+            let metadata = cache.groupMeta.get(from)
+
+            if (!metadata) {
+                metadata = await sock.groupMetadata(from)
+                cache.groupMeta.set(from, metadata)
+            }
+
+            nombreGrupo = metadata.subject || 'Grupo'
+
+            try {
+                const pp = await sock.profilePictureUrl(from, 'image')
+                const res = await fetch(pp, {
+                    signal: AbortSignal.timeout(2000)
+                })
+
+                thumbnail = Buffer.from(await res.arrayBuffer())
+            } catch {}
+        }
+    } catch {}
+
+    const mensaje = {
+        key: {
+            fromMe: false,
+            participant: '0@s.whatsapp.net',
+            remoteJid: 'status@broadcast'
+        },
+        message: {
+            extendedTextMessage: {
+                text: titulo,
+                title: config.BOT_NAME,
+                description: nombreGrupo,
+                jpegThumbnail: thumbnail,
+                previewType: 0
+            }
+        }
+    }
+
+    cache.citados.set(clave, mensaje)
+    return mensaje
+}
+
+globalThis.sistema = sistema
+
+// ─── MODOS PRIVADOS ───
 function loadPrivateModes() {
     try {
         if (!fs.existsSync(PRIVATE_MODES_FILE)) {
@@ -48,11 +114,9 @@ const privateModes = globalThis.privateModes
 
 function savePrivateModes() {
     try {
-        const data = Object.fromEntries(privateModes)
-
         fs.writeFileSync(
             PRIVATE_MODES_FILE,
-            JSON.stringify(data, null, 2)
+            JSON.stringify(Object.fromEntries(privateModes), null, 2)
         )
 
         return true
@@ -62,10 +126,12 @@ function savePrivateModes() {
     }
 }
 
+// ─── NORMALIZAR JID ───
 function normalizarJid(jid = '') {
     return String(jid).replace(/:\d+@/, '@').trim()
 }
 
+// ─── USUARIOS SILENCIADOS ───
 function cargarUsuariosSilenciados() {
     try {
         if (!fs.existsSync(MUTED_USERS_FILE)) {
@@ -81,8 +147,25 @@ function cargarUsuariosSilenciados() {
     }
 }
 
+// ─── MODO ADMIN ───
+function cargarModosAdmin() {
+    try {
+        if (!fs.existsSync(MODADMIN_FILE)) {
+            fs.writeFileSync(MODADMIN_FILE, '{}')
+        }
+
+        return JSON.parse(
+            fs.readFileSync(MODADMIN_FILE, 'utf8')
+        )
+    } catch (error) {
+        console.error('[MODOADMIN DATABASE]', error)
+        return {}
+    }
+}
+
 const registeredSockets = new WeakSet()
 
+// ─── TEXTO DEL MENSAJE ───
 function getMessageText(message) {
     if (!message) return ''
 
@@ -96,6 +179,7 @@ function getMessageText(message) {
     )
 }
 
+// ─── DECODIFICAR JID ───
 function decodeJid(jid = '') {
     if (!jid) return jid
 
@@ -110,6 +194,7 @@ function decodeJid(jid = '') {
     return jid
 }
 
+// ─── IDENTIFICAR BOT ───
 function getBotId(sock, botInfo = {}) {
     return String(
         botInfo.id ||
@@ -122,9 +207,51 @@ function getOwnerJids(sock) {
     return new Set([
         sock.user?.id,
         sock.user?.lid
-    ].filter(Boolean).map(decodeJid))
+    ].filter(Boolean).map(id =>
+        normalizarJid(decodeJid(id))
+    ))
 }
 
+// ─── IDENTIFICAR PARTICIPANTE ───
+function obtenerParticipante(metadata, jid) {
+    const buscado = normalizarJid(jid)
+
+    return metadata?.participants?.find(p => {
+        const ids = [
+            p.id,
+            p.jid,
+            p.lid,
+            p.phoneNumber
+        ].filter(Boolean).map(normalizarJid)
+
+        return ids.includes(buscado)
+    })
+}
+
+// ─── COMPROBAR ADMIN ───
+function esAdministrador(metadata, jid) {
+    const participante = obtenerParticipante(metadata, jid)
+
+    return ['admin', 'superadmin'].includes(
+        participante?.admin
+    )
+}
+
+// ─── COMPROBAR SI ES EL PROPIO BOT ───
+function esMensajeDelBot(sock, msg, sender) {
+    if (msg.key.fromMe) return true
+
+    const idsBot = [
+        sock.user?.id,
+        sock.user?.lid
+    ].filter(Boolean).map(id =>
+        normalizarJid(decodeJid(id))
+    )
+
+    return idsBot.includes(normalizarJid(sender))
+}
+
+// ─── ERRORES ───
 function showError(title, error, info = {}) {
     console.log('')
     console.log(chalk.bgRed.white.bold(` ${title} `))
@@ -142,6 +269,7 @@ function showError(title, error, info = {}) {
     console.log('')
 }
 
+// ─── CARGAR PLUGINS ───
 async function loadPlugins() {
     const pluginsDir = path.resolve('./plugins')
 
@@ -289,6 +417,7 @@ async function loadPlugins() {
     console.log('')
 }
 
+// ─── PROCESAR MENSAJES ───
 async function handleMessages(sock, update, botInfo = {}) {
     if (update.type !== 'notify') return
 
@@ -299,6 +428,7 @@ async function handleMessages(sock, update, botInfo = {}) {
         let sender = ''
         let userName = ''
         let groupName = 'Chat privado'
+
         const botId = getBotId(sock, botInfo)
 
         try {
@@ -314,7 +444,7 @@ async function handleMessages(sock, update, botInfo = {}) {
                     msg.key.participant || msg.key.remoteJid
                 )
 
-            // BLOQUEO DE USUARIOS SILENCIADOS
+            // ─── BLOQUEO DE SILENCIADOS ───
             if (chat.endsWith('@g.us') && !msg.key.fromMe) {
                 const dbMute = cargarUsuariosSilenciados()
                 const idsSilenciados = dbMute[chat] || []
@@ -338,7 +468,7 @@ async function handleMessages(sock, update, botInfo = {}) {
                 }
             }
 
-            // CONSERVAR EL TEXTO ORIGINAL CON SUS ESPACIOS Y SALTOS
+            // ─── SOLO COMANDOS ───
             const originalText = getMessageText(msg.message)
             const text = originalText.trim()
 
@@ -354,7 +484,8 @@ async function handleMessages(sock, update, botInfo = {}) {
             const ownerJids = getOwnerJids(sock)
 
             const isOwner =
-                msg.key.fromMe || ownerJids.has(sender)
+                msg.key.fromMe ||
+                ownerJids.has(normalizarJid(sender))
 
             const privateMode = privateModes.get(botId) === true
 
@@ -371,6 +502,7 @@ async function handleMessages(sock, update, botInfo = {}) {
                     chalk.gray('|'),
                     chalk.magenta(`Comando: ${PREFIX}${command}`)
                 )
+
                 continue
             }
 
@@ -380,15 +512,60 @@ async function handleMessages(sock, update, botInfo = {}) {
                 msg.pushName ||
                 sender.split('@')[0]
 
+            let metadata = null
+
             if (isGroup) {
                 try {
-                    const metadata = await sock.groupMetadata(chat)
+                    metadata = await sock.groupMetadata(chat)
                     groupName = metadata.subject || 'Grupo'
+                    cache.groupMeta.set(chat, metadata)
                 } catch {
                     groupName = 'Grupo'
                 }
             }
 
+            // ─── PERMISOS ───
+            const isAdmin = isGroup
+                ? esAdministrador(metadata, sender)
+                : false
+
+            const isBotMessage = esMensajeDelBot(
+                sock,
+                msg,
+                sender
+            )
+
+            // ─── MODO ADMIN ───
+            if (isGroup && !isAdmin && !isBotMessage) {
+                const modosAdmin = cargarModosAdmin()
+
+                if (modosAdmin[chat] === true) {
+                    const categorias = Array.isArray(plugin.tags)
+                        ? plugin.tags
+                        : []
+
+                    const esCategoriaGrupo = categorias.some(tag =>
+                        String(tag).toLowerCase() === 'grupo'
+                    )
+
+                    if (!esCategoriaGrupo) {
+                        console.log(
+                            chalk.red('[MODO ADMIN BLOQUEADO]'),
+                            chalk.white(`Bot: ${botId}`),
+                            chalk.gray('|'),
+                            chalk.yellow(`Grupo: ${groupName}`),
+                            chalk.gray('|'),
+                            chalk.green(`Usuario: ${userName}`),
+                            chalk.gray('|'),
+                            chalk.magenta(`Comando: ${PREFIX}${command}`)
+                        )
+
+                        continue
+                    }
+                }
+            }
+
+            // ─── CONSOLA ───
             console.log(
                 chalk.cyan('[COMMAND]'),
                 chalk.white(`Bot: ${botId}`),
@@ -400,15 +577,13 @@ async function handleMessages(sock, update, botInfo = {}) {
                 chalk.magenta(`Comando: ${PREFIX}${command}`)
             )
 
+            // ─── EJECUTAR PLUGIN ───
             try {
                 await plugin(sock, msg, {
                     command,
                     args,
                     text: commandText,
-
-                    // TEXTO ORIGINAL PARA EL PLUGIN .N
                     rawText: originalText,
-
                     prefix: PREFIX,
                     chat,
                     sender,
@@ -416,7 +591,7 @@ async function handleMessages(sock, update, botInfo = {}) {
                     groupName,
                     isGroup,
                     isOwner,
-
+                    isAdmin,
                     privateMode,
 
                     setPrivateMode: value => {
@@ -467,6 +642,7 @@ async function handleMessages(sock, update, botInfo = {}) {
     }
 }
 
+// ─── REGISTRAR SOCKET ───
 function registerSocket(sock, botInfo = {}) {
     if (!sock || registeredSockets.has(sock)) {
         return sock
@@ -505,6 +681,7 @@ function registerSocket(sock, botInfo = {}) {
 
 globalThis.registerSocket = registerSocket
 
+// ─── REGISTRAR SUBBOT ───
 function registerSubBot(subSock, id) {
     registerSocket(subSock, {
         id,
@@ -513,12 +690,20 @@ function registerSubBot(subSock, id) {
     })
 }
 
+// ─── INICIAR BOT ───
 async function startBot() {
     await loadPlugins()
 
     console.log(
         chalk.yellow('\n[PRIVATE MODE] Estados recuperados:'),
         chalk.white(privateModes.size)
+    )
+
+    console.log(
+        chalk.yellow('\n[MODO ADMIN] Estados recuperados:'),
+        chalk.white(
+            Object.values(cargarModosAdmin()).filter(Boolean).length
+        )
     )
 
     console.log(
@@ -537,5 +722,4 @@ async function startBot() {
 }
 
 startBot().catch(error => {
-    showError('ERROR AL INICIAR VIP BOT', error)
-})
+    showError
