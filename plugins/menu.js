@@ -147,7 +147,6 @@ const handler = async (sock, msg, { chat }) => {
                 plugin.tags?.[0] || 'otros'
             ).toLowerCase()
 
-            // Evitar categorías de contenido sexual explícito
             if (['nsfw', 'gifs-nsfw'].includes(tag)) continue
 
             if (!lista.has(tag)) {
@@ -158,7 +157,6 @@ const handler = async (sock, msg, { chat }) => {
                 const comando = String(item).trim()
 
                 if (!comando) continue
-
                 if (/^(menu|help)$/i.test(comando)) continue
 
                 lista.get(tag).push(comando)
@@ -229,64 +227,39 @@ const handler = async (sock, msg, { chat }) => {
             console.error('[MENU REACTION]', error.message)
         }
 
-        // Enviar GIF / MP4 de Catbox
+        // Enviar GIF junto con el menú completo
         let videoEnviado = false
 
-        if (
-            typeof GIF_MENU === 'string' &&
-            GIF_MENU.startsWith('https://files.catbox.moe/') &&
-            GIF_MENU.endsWith('.mp4') &&
-            !GIF_MENU.includes('TU-VIDEO')
-        ) {
-            try {
-                const response = await fetch(GIF_MENU)
+        try {
+            const response = await fetch(GIF_MENU)
 
-                if (!response.ok) {
-                    throw new Error(`Catbox HTTP ${response.status}`)
-                }
-
-                const buffer = Buffer.from(
-                    await response.arrayBuffer()
-                )
-
-                if (!buffer.length) {
-                    throw new Error('El vídeo está vacío')
-                }
-
-                // WhatsApp limita la longitud de las descripciones.
-                // Si el menú es corto, se envía junto al vídeo.
-                if (texto.length <= 1000) {
-                    await sock.sendMessage(chat, {
-                        video: buffer,
-                        mimetype: 'video/mp4',
-                        gifPlayback: true,
-                        caption: texto,
-                        mentions: [jid]
-                    }, { quoted: msg })
-                } else {
-                    // Si es largo, se envía el vídeo y después el menú.
-                    await sock.sendMessage(chat, {
-                        video: buffer,
-                        mimetype: 'video/mp4',
-                        gifPlayback: true,
-                        caption: `⟡ ${nombreBot}\n${saludo}, @${usuario}.\n✦ Aquí tienes mi menú de comandos.`,
-                        mentions: [jid]
-                    }, { quoted: msg })
-
-                    await sock.sendMessage(chat, {
-                        text: texto,
-                        mentions: [jid]
-                    })
-                }
-
-                videoEnviado = true
-
-            } catch (error) {
-                console.error('[MENU GIF]', error)
+            if (!response.ok) {
+                throw new Error(`Catbox HTTP ${response.status}`)
             }
+
+            const buffer = Buffer.from(
+                await response.arrayBuffer()
+            )
+
+            if (!buffer.length) {
+                throw new Error('El vídeo está vacío')
+            }
+
+            await sock.sendMessage(chat, {
+                video: buffer,
+                mimetype: 'video/mp4',
+                gifPlayback: true,
+                caption: texto,
+                mentions: [jid]
+            }, { quoted: msg })
+
+            videoEnviado = true
+
+        } catch (error) {
+            console.error('[MENU GIF]', error)
         }
 
-        // Si Catbox falla, enviar el menú normalmente
+        // Si falla el GIF, enviar el menú normalmente
         if (!videoEnviado) {
             await sock.sendMessage(chat, {
                 text: texto,
