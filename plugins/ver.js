@@ -1,122 +1,108 @@
+import db from "#db"
+import fetch from 'node-fetch'
 
-function obtenerCitado(m) {
-    const msg = m.message
+export default {
+  command: ['reveal', 'viewonce', 'ver'],
+  category: 'utils',
+  run: async ({ msg, sock, args }) => {
+    try {
+      if (!msg.quoted) {
+        return msg.reply('《✧》 Responde al mensaje de "Ver una sola vez" que quieres revelar.')
+      }
 
-    if (!msg) return null
+      const quoted = msg.quoted
 
-    const tipos = [
-        msg.extendedTextMessage,
-        msg.imageMessage,
-        msg.videoMessage,
-        msg.documentMessage,
-        msg.buttonsResponseMessage,
-        msg.listResponseMessage
-    ]
+      let mediaBuffer = null
+      let mimeType = quoted.mime || quoted.mimetype || ''
+      let mediaType = quoted.type || 'imageMessage'
 
-    for (const tipo of tipos) {
-        if (tipo?.contextInfo?.quotedMessage) {
-            return tipo.contextInfo.quotedMessage
+      if (typeof quoted.download === 'function') {
+        try {
+          mediaBuffer = await quoted.download()
+        } catch (err) {
+          console.log('Error en download:', err.message)
         }
-    }
+      }
 
-    return null
+      if (!mediaBuffer && quoted.mediaBuffer) {
+        mediaBuffer = quoted.mediaBuffer
+        if (typeof mediaBuffer === 'string') {
+          mediaBuffer = Buffer.from(mediaBuffer, 'base64')
+        }
+      }
+
+      if (!mediaBuffer || mediaBuffer.length === 0) {
+        return msg.reply('《✧》 No se pudo obtener el contenido. El mensaje pudo haber expirado.')
+      }
+
+      let esVideo = false
+      let esImagen = false
+      let esAudio = false
+
+      if (mimeType.includes('video/')) {
+        esVideo = true
+      } else if (mimeType.includes('image/')) {
+        esImagen = true
+      } else if (mimeType.includes('audio/')) {
+        esAudio = true
+      }
+
+      if (mediaType === 'videoMessage') {
+        esVideo = true
+      } else if (mediaType === 'imageMessage') {
+        esImagen = true
+      } else if (mediaType === 'audioMessage') {
+        esAudio = true
+      }
+
+      if (!esVideo && !esImagen && !esAudio && mediaBuffer.length > 4) {
+        const isPNG = mediaBuffer[0] === 0x89 && mediaBuffer[1] === 0x50
+        const isJPEG = mediaBuffer[0] === 0xFF && mediaBuffer[1] === 0xD8
+        const isMP4 = mediaBuffer[0] === 0x00 && mediaBuffer[1] === 0x00 && mediaBuffer[2] === 0x00 && mediaBuffer[3] === 0x1C
+        const isWEBP = mediaBuffer[0] === 0x52 && mediaBuffer[1] === 0x49 && mediaBuffer[2] === 0x46 && mediaBuffer[3] === 0x46
+
+        if (isMP4) esVideo = true
+        else if (isPNG || isJPEG) esImagen = true
+        else if (isWEBP) esImagen = true
+      }
+
+      const tamañoKB = (mediaBuffer.length / 1024).toFixed(2)
+
+      if (esVideo) {
+        await sock.sendMessage(msg.chat, {
+          video: mediaBuffer,
+          caption: null
+        }, { quoted: msg })
+
+      } else if (esImagen) {
+        await sock.sendMessage(msg.chat, {
+          image: mediaBuffer,
+          caption: null
+        }, { quoted: msg })
+
+
+      } else if (esAudio) {
+        await sock.sendMessage(msg.chat, {
+          audio: mediaBuffer,
+          mimetype: 'audio/mp4',
+          ptt: true
+        }, { quoted: msg })
+
+       // await msg.reply('✎ Nota de voz revelada correctamente.')
+
+      } else {
+        await sock.sendMessage(msg.chat, {
+          document: mediaBuffer,
+          mimetype: mimeType || 'application/octet-stream',
+          fileName: `viewonce_${Date.now()}.${mimeType.split('/')[1] || 'bin'}`
+        }, { quoted: msg })
+
+       // await msg.reply('✎ Archivo revelado correctamente.')
+      }
+
+    } catch (e) {
+      // console.error('Error completo:', e)
+      return msg.reply(msgglobal)
+    }
+  }
 }
-
-function obtenerViewOnce(message) {
-    if (!message) return null
-
-    if (message.viewOnceMessage?.message) {
-        return obtenerViewOnce(message.viewOnceMessage.message)
-    }
-
-    if (message.viewOnceMessageV2?.message) {
-        return obtenerViewOnce(message.viewOnceMessageV2.message)
-    }
-
-    if (message.viewOnceMessageV2Extension?.message) {
-        return obtenerViewOnce(message.viewOnceMessageV2Extension.message)
-    }
-
-    if (message.ephemeralMessage?.message) {
-        return obtenerViewOnce(message.ephemeralMessage.message)
-    }
-
-    if (message.documentWithCaptionMessage?.message) {
-        return obtenerViewOnce(message.documentWithCaptionMessage.message)
-    }
-
-    if (message.imageMessage?.viewOnce === true) {
-        return { tipo: 'image' }
-    }
-
-    if (message.videoMessage?.viewOnce === true) {
-        return { tipo: 'video' }
-    }
-
-    return null
-}
-
-let handler = {}
-
-handler.run = async (sock, m) => {
-    const from = m.key.remoteJid
-    const quoted = obtenerCitado(m)
-
-    if (!quoted) {
-        return sock.sendMessage(
-            from,
-            {
-                text:
-`👁️ *𝑽𝑬𝑹 𝑼𝑵𝑨 𝑽𝑬𝒁*
-
-𝘙𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘥𝘪𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦 𝘢 𝘶𝘯𝘢 𝘧𝘰𝘵𝘰 𝘰 𝘷𝘪𝘥𝘦𝘰 𝘱𝘢𝘳𝘢 𝘪𝘥𝘦𝘯𝘵𝘪𝘧𝘪𝘤𝘢𝘳 𝘴𝘪 𝘦𝘴 𝘥𝘦 𝘷𝘪𝘴𝘶𝘢𝘭𝘪𝘻𝘢𝘤𝘪𝘰́𝘯 𝘶́𝘯𝘪𝘤𝘢.
-
-> *.ver*
-
-🐸 *𝑽𝑰𝑷 𝑩𝑶𝑻*`
-            },
-            { quoted: m }
-        )
-    }
-
-    const viewOnce = obtenerViewOnce(quoted)
-
-    if (!viewOnce) {
-        return sock.sendMessage(
-            from,
-            {
-                text:
-`❌ *𝑪𝑶𝑵𝑻𝑬𝑵𝑰𝑫𝑶 𝑵𝑶 𝑫𝑬𝑻𝑬𝑪𝑻𝑨𝑫𝑶*
-
-𝘕𝘰 𝘥𝘦𝘵𝘦𝘤𝘵𝘦́ 𝘶𝘯𝘢 𝘧𝘰𝘵𝘰 𝘰 𝘷𝘪𝘥𝘦𝘰 𝘥𝘦 𝘷𝘪𝘴𝘶𝘢𝘭𝘪𝘻𝘢𝘤𝘪𝘰́𝘯 𝘶́𝘯𝘪𝘤𝘢.
-
-𝘙𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘥𝘪𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦 𝘢𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦.
-
-🐸 *𝑽𝑰𝑷 𝑩𝑶𝑻*`
-            },
-            { quoted: m }
-        )
-    }
-
-    return sock.sendMessage(
-        from,
-        {
-            text:
-`🔒 *𝑽𝑬𝑹 𝑼𝑵𝑨 𝑽𝑬𝒁 𝑫𝑬𝑻𝑬𝑪𝑻𝑨𝑫𝑶*
-
-𝘌𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘤𝘰𝘯𝘵𝘪𝘦𝘯𝘦 𝘮𝘶𝘭𝘵𝘪𝘮𝘦𝘥𝘪𝘢 𝘥𝘦 𝘷𝘪𝘴𝘶𝘢𝘭𝘪𝘻𝘢𝘤𝘪𝘰́𝘯 𝘶́𝘯𝘪𝘤𝘢.
-
-𝘗𝘢𝘳𝘢 𝘤𝘰𝘮𝘱𝘢𝘳𝘵𝘪𝘳𝘭𝘰 𝘯𝘶𝘦𝘷𝘢𝘮𝘦𝘯𝘵𝘦, 𝘴𝘰𝘭𝘪𝘤𝘪𝘵𝘢 𝘢𝘭 𝘳𝘦𝘮𝘪𝘵𝘦𝘯𝘵𝘦 𝘲𝘶𝘦 𝘭𝘰 𝘦𝘯𝘷𝘪́𝘦 𝘤𝘰𝘮𝘰 𝘢𝘳𝘤𝘩𝘪𝘷𝘰 𝘯𝘰𝘳𝘮𝘢𝘭.
-
-🐸 *𝑽𝑰𝑷 𝑩𝑶𝑻*`
-        },
-        { quoted: m }
-    )
-}
-
-handler.command = ['ver']
-handler.help = ['ver']
-handler.tags = ['herramientas']
-handler.menu = true
-
-export default handler
