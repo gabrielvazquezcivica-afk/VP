@@ -2,7 +2,7 @@
 export default {
   command: ['reveal', 'viewonce', 'ver'],
   category: 'utils',
-  run: async ({ msg, sock, args }) => {
+  run: async (sock, msg, { args }) => {
     const reply = (texto) =>
         sock.sendMessage(msg.chat, {
             text: texto
