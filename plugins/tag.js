@@ -21,29 +21,13 @@ function obtenerMensaje(m) {
     return message
 }
 
-function esVistaUnica(message = {}) {
-    return Boolean(
-        message.viewOnceMessage ||
-        message.viewOnceMessageV2 ||
-        message.viewOnceMessageV2Extension ||
-        message.imageMessage?.viewOnce ||
-        message.videoMessage?.viewOnce
-    )
-}
-
 const handler = async (sock, m, { chat, rawText = '' } = {}) => {
     chat = chat || m.key.remoteJid
-
-    const citado = await globalThis.sistema(
-        sock,
-        chat,
-        '𝘝𝘐𝘗 𝘉𝘖𝘛 🇦🇱'
-    )
 
     const enviar = (contenido, opciones = {}) =>
         sock.sendMessage(chat, contenido, {
             ...opciones,
-            quoted: citado
+            quoted: m
         })
 
     if (!chat?.endsWith('@g.us')) {
@@ -136,14 +120,8 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         })
     }
 
-    // .n respondiendo a un mensaje
+    // .n respondiendo a un mensaje normal
     if (quoted) {
-        if (esVistaUnica(quoted)) {
-            return enviar({
-                text: '*𝘌𝘴𝘵𝘦 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘦𝘴 𝘥𝘦 𝘷𝘪𝘴𝘵𝘢 𝘶́𝘯𝘪𝘤𝘢. 𝘗𝘪𝘥𝘦 𝘲𝘶𝘦 𝘵𝘦 𝘭𝘰 𝘳𝘦𝘦𝘯𝘷𝘪́𝘦𝘯 𝘤𝘰𝘮𝘰 𝘶𝘯 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘯𝘰𝘳𝘮𝘢𝘭.*'
-            })
-        }
-
         const quotedMsg = obtenerMensaje({
             message: quoted
         })
