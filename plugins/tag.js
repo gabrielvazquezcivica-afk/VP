@@ -27,7 +27,7 @@ function obtenerMensaje(m) {
     return message
 }
 
-const handler = async (sock, m, { chat, text = '' } = {}) => {
+const handler = async (sock, m, { chat, rawText = '' } = {}) => {
     chat = chat || m.key.remoteJid
 
     if (!chat?.endsWith('@g.us')) {
@@ -99,10 +99,11 @@ const handler = async (sock, m, { chat, text = '' } = {}) => {
         message.documentMessage?.caption ||
         ''
 
-    // Conservar espacios y saltos de línea originales
-    const texto = text
-        ? text.replace(/^\.n(?:\s|$)/i, '').replace(/^\s/, '')
-        : body.replace(/^\.n(?:\s|$)/i, '').replace(/^\s/, '')
+    // Obtener el texto original sin reconstruirlo con args
+    const original = rawText || body
+
+    // Quitar solamente el comando y un espacio separador
+    const texto = original.replace(/^\.n[ \t]?/i, '')
 
     const quoted =
         message.extendedTextMessage
@@ -113,7 +114,7 @@ const handler = async (sock, m, { chat, text = '' } = {}) => {
     const footer = `\n\n> ${nombreGrupo}`
 
     // .n texto
-    if (texto.trim()) {
+    if (texto.trim().length) {
         return sock.sendMessage(chat, {
             text: texto + footer,
             mentions
