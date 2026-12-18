@@ -27,7 +27,7 @@ function obtenerMensaje(m) {
     return message
 }
 
-const handler = async (sock, m, { chat, args = [] } = {}) => {
+const handler = async (sock, m, { chat, text = '' } = {}) => {
     chat = chat || m.key.remoteJid
 
     if (!chat?.endsWith('@g.us')) {
@@ -50,10 +50,8 @@ const handler = async (sock, m, { chat, args = [] } = {}) => {
 
     const participantes = metadata.participants || []
 
-    // El propio bot puede ejecutar el comando sin ser admin.
     const esBot = m.key.fromMe === true
 
-    // Identificar al usuario.
     const senderIds = [
         m.key.participant,
         m.key.participantAlt,
@@ -101,9 +99,10 @@ const handler = async (sock, m, { chat, args = [] } = {}) => {
         message.documentMessage?.caption ||
         ''
 
-    const texto = args.length
-        ? args.join(' ').trim()
-        : body.replace(/^\.n\s*/i, '').trim()
+    // Conservar espacios y saltos de línea originales
+    const texto = text
+        ? text.replace(/^\.n(?:\s|$)/i, '').replace(/^\s/, '')
+        : body.replace(/^\.n(?:\s|$)/i, '').replace(/^\s/, '')
 
     const quoted =
         message.extendedTextMessage
@@ -114,7 +113,7 @@ const handler = async (sock, m, { chat, args = [] } = {}) => {
     const footer = `\n\n> ${nombreGrupo}`
 
     // .n texto
-    if (texto) {
+    if (texto.trim()) {
         return sock.sendMessage(chat, {
             text: texto + footer,
             mentions
