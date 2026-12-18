@@ -4,9 +4,10 @@ export default {
   category: 'utils',
   run: async ({ msg, sock, args }) => {
     try {
-      if (!msg.quoted) {
-        return msg.reply('《✧》 Responde al mensaje de "Ver una sola vez" que quieres revelar.')
-      }
+      const reply = (texto) =>
+  sock.sendMessage(msg.chat, {
+    text: 
+  }, { quoted: msg })
 
       const quoted = msg.quoted
 
