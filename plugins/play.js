@@ -2,6 +2,9 @@
 const API_AUDIO = 'https://api-faa.my.id/faa/ytplay'
 const API_VIDEO = 'https://api-faa.my.id/faa/ytplayvid'
 
+// Cola global compartida entre los sockets
+globalThis.playQueue ||= Promise.resolve()
+
 async function consultar(url) {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 25000)
@@ -40,6 +43,18 @@ async function consultar(url) {
     } finally {
         clearTimeout(timeout)
     }
+}
+
+// Ejecuta una consulta a la vez
+function consultarEnCola(url) {
+    const tarea = globalThis.playQueue.then(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        return await consultar(url)
+    })
+
+    globalThis.playQueue = tarea.catch(() => {})
+
+    return tarea
 }
 
 function obtenerResultado(data) {
@@ -87,9 +102,10 @@ const handler = async (sock, msg, { chat, args, command }) => {
             ? `${API_VIDEO}?q=${encodeURIComponent(query)}`
             : `${API_AUDIO}?query=${encodeURIComponent(query)}`
 
-        console.log(`[${command}] Consultando: ${endpoint}`)
+        console.log(`[${command}] En cola: ${endpoint}`)
 
-        const data = await consultar(endpoint)
+        // Consulta usando la cola compartida
+        const data = await consultarEnCola(endpoint)
         const result = obtenerResultado(data)
 
         if (!result || result.success === false) {
