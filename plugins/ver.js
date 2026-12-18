@@ -1,108 +1,307 @@
+import { downloadContentFromMessage } from '@whiskeysockets/baileys'
 
-export default {
-  command: ['reveal', 'viewonce', 'ver'],
-  category: 'utils',
-  run: async (sock, msg, { args }) => {
-    const reply = (texto) =>
-        sock.sendMessage(msg.key.remoteJid, {
-            text: texto
-        }, { quoted: msg })
+function obtenerCitado(m) {
+    const msg = m.message
+
+    if (!msg) return null
+
+    const tipos = [
+        msg.extendedTextMessage,
+        msg.imageMessage,
+        msg.videoMessage,
+        msg.documentMessage,
+        msg.buttonsResponseMessage,
+        msg.listResponseMessage
+    ]
+
+    for (const tipo of tipos) {
+        if (tipo?.contextInfo?.quotedMessage) {
+            return tipo.contextInfo.quotedMessage
+        }
+    }
+
+    return null
+}
+
+function obtenerViewOnce(message) {
+    if (!message) return null
+
+    // ==========================================
+    // FORMATO DIRECTO: imageMessage + viewOnce
+    // ==========================================
+
+    if (
+        message.imageMessage &&
+        message.imageMessage.viewOnce === true
+    ) {
+        return {
+            tipo: 'image',
+            media: message.imageMessage
+        }
+    }
+
+    if (
+        message.videoMessage &&
+        message.videoMessage.viewOnce === true
+    ) {
+        return {
+            tipo: 'video',
+            media: message.videoMessage
+        }
+    }
+
+    // ==========================================
+    // FORMATOS viewOnceMessage
+    // ==========================================
+
+    if (message.viewOnceMessage?.message) {
+        return obtenerViewOnce(
+            message.viewOnceMessage.message
+        )
+    }
+
+    if (message.viewOnceMessageV2?.message) {
+        return obtenerViewOnce(
+            message.viewOnceMessageV2.message
+        )
+    }
+
+    if (message.viewOnceMessageV2Extension?.message) {
+        return obtenerViewOnce(
+            message.viewOnceMessageV2Extension.message
+        )
+    }
+
+    // ==========================================
+    // EPHEMERAL
+    // ==========================================
+
+    if (message.ephemeralMessage?.message) {
+        return obtenerViewOnce(
+            message.ephemeralMessage.message
+        )
+    }
+
+    // ==========================================
+    // DOCUMENT WITH CAPTION
+    // ==========================================
+
+    if (message.documentWithCaptionMessage?.message) {
+        return obtenerViewOnce(
+            message.documentWithCaptionMessage.message
+        )
+    }
+
+    // ==========================================
+    // POR SI EL PROPIO OBJETO YA ES LA MEDIA
+    // ==========================================
+
+    if (
+        message.imageMessage?.viewOnce === true
+    ) {
+        return {
+            tipo: 'image',
+            media: message.imageMessage
+        }
+    }
+
+    if (
+        message.videoMessage?.viewOnce === true
+    ) {
+        return {
+            tipo: 'video',
+            media: message.videoMessage
+        }
+    }
+
+    if (
+        message.viewOnce === true &&
+        message.mimetype?.startsWith('image/')
+    ) {
+        return {
+            tipo: 'image',
+            media: message
+        }
+    }
+
+    if (
+        message.viewOnce === true &&
+        message.mimetype?.startsWith('video/')
+    ) {
+        return {
+            tipo: 'video',
+            media: message
+        }
+    }
+
+    return null
+}
+
+async function descargarMedia(media, tipo) {
+
+    const stream = await downloadContentFromMessage(
+        media,
+        tipo
+    )
+
+    const chunks = []
+
+    for await (const chunk of stream) {
+        chunks.push(chunk)
+    }
+
+    return Buffer.concat(chunks)
+}
+
+let handler = {}
+
+handler.run = async (sock, m) => {
+
+    const from = m.key.remoteJid
+
+    // ==========================================
+    // OBTENER MENSAJE CITADO
+    // ==========================================
+
+    const quoted = obtenerCitado(m)
+
+    // DEBUG
+    console.log(
+        'QUOTED:',
+        JSON.stringify(quoted, null, 2)
+    )
+
+    if (!quoted) {
+
+        return sock.sendMessage(
+            from,
+            {
+                text:
+`👁️ *VER UNA VEZ*
+
+Responde directamente a una foto o video de *ver una vez* usando:
+
+> *.ver*
+
+🦈 *Tibu Bot*`
+            },
+            { quoted: m }
+        )
+    }
+
+    // ==========================================
+    // DETECTAR VIEW ONCE
+    // ==========================================
+
+    const viewOnce = obtenerViewOnce(quoted)
+
+    // DEBUG
+    console.log(
+        'VIEW ONCE:',
+        JSON.stringify(viewOnce, null, 2)
+    )
+
+    if (!viewOnce) {
+
+        return sock.sendMessage(
+            from,
+            {
+                text:
+`❌ *No detecté una foto o video de ver una vez.*
+
+> Responde directamente al mensaje de ver una vez.
+
+🦈 *Tibu Bot*`
+            },
+            { quoted: m }
+        )
+    }
 
     try {
 
-      const quoted = msg.quoted
+        const tipo = viewOnce.tipo
+        const media = viewOnce.media
 
-      let mediaBuffer = null
-      let mimeType = quoted.mime || quoted.mimetype || ''
-      let mediaType = quoted.type || 'imageMessage'
+        const caption = media.caption || ''
 
-      if (typeof quoted.download === 'function') {
-        try {
-          mediaBuffer = await quoted.download()
-        } catch (err) {
-          console.log('Error en download:', err.message)
+        console.log(
+            `📥 Descargando ${tipo} de ver una vez...`
+        )
+
+        // ==========================================
+        // DESCARGAR
+        // ==========================================
+
+        const buffer = await descargarMedia(
+            media,
+            tipo
+        )
+
+        console.log(
+            `📤 Enviando ${tipo} recuperado...`
+        )
+
+        // ==========================================
+        // FOTO
+        // ==========================================
+
+        if (tipo === 'image') {
+
+            await sock.sendMessage(
+                from,
+                {
+                    image: buffer,
+                    caption: caption || undefined
+                },
+                { quoted: m }
+            )
         }
-      }
 
-      if (!mediaBuffer && quoted.mediaBuffer) {
-        mediaBuffer = quoted.mediaBuffer
-        if (typeof mediaBuffer === 'string') {
-          mediaBuffer = Buffer.from(mediaBuffer, 'base64')
+        // ==========================================
+        // VIDEO
+        // ==========================================
+
+        else if (tipo === 'video') {
+
+            await sock.sendMessage(
+                from,
+                {
+                    video: buffer,
+                    caption: caption || undefined
+                },
+                { quoted: m }
+            )
         }
-      }
 
-      if (!mediaBuffer || mediaBuffer.length === 0) {
-        return reply('𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘦𝘭 𝘤𝘰𝘯𝘵𝘦𝘯𝘪𝘥𝘰. 𝘌𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘱𝘶𝘥𝘰 𝘩𝘢𝘣𝘦𝘳 𝘦𝘹𝘱𝘪𝘳𝘢𝘥𝘰.')
-      }
+        console.log(
+            '✅ Ver una vez recuperado correctamente'
+        )
 
-      let esVideo = false
-      let esImagen = false
-      let esAudio = false
+    } catch (error) {
 
-      if (mimeType.includes('video/')) {
-        esVideo = true
-      } else if (mimeType.includes('image/')) {
-        esImagen = true
-      } else if (mimeType.includes('audio/')) {
-        esAudio = true
-      }
+        console.log(
+            '❌ VER ERROR:',
+            error?.message || error
+        )
 
-      if (mediaType === 'videoMessage') {
-        esVideo = true
-      } else if (mediaType === 'imageMessage') {
-        esImagen = true
-      } else if (mediaType === 'audioMessage') {
-        esAudio = true
-      }
+        await sock.sendMessage(
+            from,
+            {
+                text:
+`❌ *No pude recuperar el archivo.*
 
-      if (!esVideo && !esImagen && !esAudio && mediaBuffer.length > 4) {
-        const isPNG = mediaBuffer[0] === 0x89 && mediaBuffer[1] === 0x50
-        const isJPEG = mediaBuffer[0] === 0xFF && mediaBuffer[1] === 0xD8
-        const isMP4 = mediaBuffer[0] === 0x00 && mediaBuffer[1] === 0x00 && mediaBuffer[2] === 0x00 && mediaBuffer[3] === 0x1C
-        const isWEBP = mediaBuffer[0] === 0x52 && mediaBuffer[1] === 0x49 && mediaBuffer[2] === 0x46 && mediaBuffer[3] === 0x46
+Puede que el archivo ya no esté disponible o WhatsApp haya impedido su descarga.
 
-        if (isMP4) esVideo = true
-        else if (isPNG || isJPEG) esImagen = true
-        else if (isWEBP) esImagen = true
-      }
-
-      const tamañoKB = (mediaBuffer.length / 1024).toFixed(2)
-
-      if (esVideo) {
-        await sock.sendMessage(msg.chat, {
-          video: mediaBuffer,
-          caption: null
-        }, { quoted: msg })
-
-      } else if (esImagen) {
-        await sock.sendMessage(msg.chat, {
-          image: mediaBuffer,
-          caption: null
-        }, { quoted: msg })
-
-
-      } else if (esAudio) {
-        sock.sendMessage(msg.key.remoteJid, {
-          audio: mediaBuffer,
-          mimetype: 'audio/mp4',
-          ptt: true
-        }, { quoted: msg })
-
-       // await msg.reply('𝘕𝘰𝘵𝘢 𝘥𝘦 𝘷𝘰𝘻 𝘳𝘦𝘷𝘦𝘭𝘢𝘥𝘢.')
-
-      } else {
-        sock.sendMessage(msg.key.remoteJid, {
-          document: mediaBuffer,
-          mimetype: mimeType || 'application/octet-stream',
-          fileName: `viewonce_${Date.now()}.${mimeType.split('/')[1] || 'bin'}`
-        }, { quoted: msg })
-
-       // await msg.reply('✎ Archivo revelado correctamente.')
-      }
-
-    } catch (e) {
-      // console.error('Error completo:', e)
-      return reply(' 𝘖𝘤𝘶𝘳𝘳𝘪𝘰́ 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘭 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.')
+🦈 *Tibu Bot*`
+            },
+            { quoted: m }
+        )
     }
-  }
 }
+
+handler.command = ['ver']
+handler.help = ['ver']
+handler.tags = ['herramientas']
+handler.menu = true
+
+export default handler
