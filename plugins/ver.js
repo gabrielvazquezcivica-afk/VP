@@ -1,5 +1,3 @@
-import db from "#db"
-import fetch from 'node-fetch'
 
 export default {
   command: ['reveal', 'viewonce', 'ver'],
