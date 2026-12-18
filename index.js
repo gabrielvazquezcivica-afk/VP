@@ -338,7 +338,9 @@ async function handleMessages(sock, update, botInfo = {}) {
                 }
             }
 
-            const text = getMessageText(msg.message).trim()
+            // CONSERVAR EL TEXTO ORIGINAL CON SUS ESPACIOS Y SALTOS
+            const originalText = getMessageText(msg.message)
+            const text = originalText.trim()
 
             if (!text.startsWith(PREFIX)) continue
 
@@ -403,6 +405,10 @@ async function handleMessages(sock, update, botInfo = {}) {
                     command,
                     args,
                     text: commandText,
+
+                    // TEXTO ORIGINAL PARA EL PLUGIN .N
+                    rawText: originalText,
+
                     prefix: PREFIX,
                     chat,
                     sender,
