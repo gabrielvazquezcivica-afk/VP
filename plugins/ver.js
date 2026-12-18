@@ -4,7 +4,7 @@ export default {
   category: 'utils',
   run: async (sock, msg, { args }) => {
     const reply = (texto) =>
-        sock.sendMessage(msg.chat, {
+        sock.sendMessage(msg.key.remoteJid, {
             text: texto
         }, { quoted: msg })
 
@@ -82,7 +82,7 @@ export default {
 
 
       } else if (esAudio) {
-        await sock.sendMessage(msg.chat, {
+        sock.sendMessage(msg.key.remoteJid, {
           audio: mediaBuffer,
           mimetype: 'audio/mp4',
           ptt: true
@@ -91,7 +91,7 @@ export default {
        // await msg.reply('𝘕𝘰𝘵𝘢 𝘥𝘦 𝘷𝘰𝘻 𝘳𝘦𝘷𝘦𝘭𝘢𝘥𝘢.')
 
       } else {
-        await sock.sendMessage(msg.chat, {
+        sock.sendMessage(msg.key.remoteJid, {
           document: mediaBuffer,
           mimetype: mimeType || 'application/octet-stream',
           fileName: `viewonce_${Date.now()}.${mimeType.split('/')[1] || 'bin'}`
@@ -102,7 +102,7 @@ export default {
 
     } catch (e) {
       // console.error('Error completo:', e)
-      return reply('《✧》 𝘖𝘤𝘶𝘳𝘳𝘪𝘰́ 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘭 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.')
+      return reply(' 𝘖𝘤𝘶𝘳𝘳𝘪𝘰́ 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘭 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.')
     }
   }
 }
