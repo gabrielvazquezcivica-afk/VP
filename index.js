@@ -722,4 +722,9 @@ async function startBot() {
 }
 
 startBot().catch(error => {
-    showError
+    showError('ERROR AL INICIAR BOT', error, {
+        bot: 'VIP BOT'
+    })
+
+    process.exitCode = 1
+})
