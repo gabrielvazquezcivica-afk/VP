@@ -3,13 +3,43 @@ const API_AUDIO = 'https://api-faa.my.id/faa/ytplay'
 const API_VIDEO = 'https://api-faa.my.id/faa/ytplayvid'
 
 async function consultar(url) {
-    const response = await fetch(url)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 25000)
 
-    if (!response.ok) {
-        throw new Error(`Error HTTP ${response.status}`)
+    try {
+        const response = await fetch(url, {
+            method: 'GET',
+            headers: {
+                Accept: 'application/json'
+            },
+            signal: controller.signal
+        })
+
+        const contenido = await response.text()
+
+        if (!response.ok) {
+            throw new Error(
+                `HTTP ${response.status}: ${contenido.slice(0, 500)}`
+            )
+        }
+
+        try {
+            return JSON.parse(contenido)
+        } catch {
+            throw new Error(
+                `La API no devolvió JSON válido: ${contenido.slice(0, 300)}`
+            )
+        }
+
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            throw new Error('La API tardó demasiado en responder')
+        }
+
+        throw error
+    } finally {
+        clearTimeout(timeout)
     }
-
-    return await response.json()
 }
 
 function obtenerResultado(data) {
@@ -24,11 +54,13 @@ function limpiarNombre(texto) {
 
 function avisoError(tipo) {
     return tipo === 'audio'
-        ? '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘤𝘢𝘯𝘤𝘪𝘰́𝘯.*\n\n𝘐𝘯𝘵𝘦𝘯𝘵𝘢 𝘥𝘦 𝘯𝘶𝘦𝘷𝘰 𝘤𝘰𝘯 𝘰𝘵𝘳𝘰 𝘯𝘰𝘮𝘣𝘳𝘦.'
-        : '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘦𝘭 𝘷𝘪́𝘥𝘦𝘰.*\n\n𝘐𝘯𝘵𝘦𝘯𝘵𝘢 𝘥𝘦 𝘯𝘶𝘦𝘷𝘰 𝘤𝘰𝘯 𝘰𝘵𝘳𝘢 𝘣𝘶́𝘴𝘲𝘶𝘦𝘥𝘢.'
+        ? '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘤𝘢𝘯𝘤𝘪𝘰́𝘯.*\n\n𝘐𝘯𝘵𝘦𝘯𝘵𝘢 𝘥𝘦 𝘯𝘶𝘦𝘷𝘰 𝘮𝘢́𝘴 𝘵𝘢𝘳𝘥𝘦.'
+        : '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘦𝘭 𝘷𝘪́𝘥𝘦𝘰.*\n\n𝘐𝘯𝘵𝘦𝘯𝘵𝘢 𝘥𝘦 𝘯𝘶𝘦𝘷𝘰 𝘮𝘢́𝘴 𝘵𝘢𝘳𝘥𝘦.'
 }
 
 const handler = async (sock, msg, { chat, args, command }) => {
+    chat = chat || msg.key.remoteJid
+
     const query = args.join(' ').trim()
     const isVideo = command === 'playvid'
     const tipo = isVideo ? 'video' : 'audio'
@@ -55,18 +87,26 @@ const handler = async (sock, msg, { chat, args, command }) => {
             ? `${API_VIDEO}?q=${encodeURIComponent(query)}`
             : `${API_AUDIO}?query=${encodeURIComponent(query)}`
 
+        console.log(`[${command}] Consultando: ${endpoint}`)
+
         const data = await consultar(endpoint)
         const result = obtenerResultado(data)
 
-        if (!result) {
-            throw new Error('La API no devolvió resultados')
+        if (!result || result.success === false) {
+            throw new Error(
+                result?.message ||
+                result?.error ||
+                'La API no devolvió resultados'
+            )
         }
 
         if (isVideo) {
             const videoUrl = result.download_url
 
             if (!videoUrl) {
-                throw new Error('No se encontró el enlace del video')
+                throw new Error(
+                    `No se encontró download_url. Respuesta: ${JSON.stringify(result).slice(0, 500)}`
+                )
             }
 
             const titulo = result.searched_title || query
@@ -94,12 +134,17 @@ const handler = async (sock, msg, { chat, args, command }) => {
             const audioUrl = result.mp3
 
             if (!audioUrl) {
-                throw new Error('No se encontró el enlace del audio')
+                throw new Error(
+                    `No se encontró mp3. Respuesta: ${JSON.stringify(result).slice(0, 500)}`
+                )
             }
 
             const titulo = result.title || query
             const autor = result.author || 'Desconocido'
-            const duracion = result.duration || result.duration_timestamp || 'No disponible'
+            const duracion =
+                result.duration ||
+                result.duration_timestamp ||
+                'No disponible'
 
             const ficha = `🎧 *𝙈𝙐𝙎𝙄𝘾 𝙋𝙇𝘼𝙔𝙀𝙍*
 
@@ -137,7 +182,7 @@ const handler = async (sock, msg, { chat, args, command }) => {
         })
 
     } catch (error) {
-        console.error(`[${command}]`, error)
+        console.error(`[${command}] Error:`, error)
 
         await sock.sendMessage(chat, {
             text: avisoError(tipo)
