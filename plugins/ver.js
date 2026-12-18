@@ -6,7 +6,7 @@ export default {
     try {
       const reply = (texto) =>
   sock.sendMessage(msg.chat, {
-    text: 
+    text:texto
   }, { quoted: msg })
 
       const quoted = msg.quoted
@@ -31,7 +31,7 @@ export default {
       }
 
       if (!mediaBuffer || mediaBuffer.length === 0) {
-        return msg.reply('《✧》 No se pudo obtener el contenido. El mensaje pudo haber expirado.')
+        return reply('𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘦𝘭 𝘤𝘰𝘯𝘵𝘦𝘯𝘪𝘥𝘰. 𝘌𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘱𝘶𝘥𝘰 𝘩𝘢𝘣𝘦𝘳 𝘦𝘹𝘱𝘪𝘳𝘢𝘥𝘰.')
       }
 
       let esVideo = false
@@ -87,7 +87,7 @@ export default {
           ptt: true
         }, { quoted: msg })
 
-       // await msg.reply('✎ Nota de voz revelada correctamente.')
+       // await msg.reply('𝘕𝘰𝘵𝘢 𝘥𝘦 𝘷𝘰𝘻 𝘳𝘦𝘷𝘦𝘭𝘢𝘥𝘢.')
 
       } else {
         await sock.sendMessage(msg.chat, {
@@ -101,7 +101,7 @@ export default {
 
     } catch (e) {
       // console.error('Error completo:', e)
-      return msg.reply(msgglobal)
+      return reply('《✧》 𝘖𝘤𝘶𝘳𝘳𝘪𝘰́ 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘭 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.')
     }
   }
 }
