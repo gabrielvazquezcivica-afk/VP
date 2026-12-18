@@ -10,16 +10,10 @@ function obtenerMensaje(m) {
 
     while (
         message.ephemeralMessage ||
-        message.viewOnceMessage ||
-        message.viewOnceMessageV2 ||
-        message.viewOnceMessageV2Extension ||
         message.documentWithCaptionMessage
     ) {
         message =
             message.ephemeralMessage?.message ||
-            message.viewOnceMessage?.message ||
-            message.viewOnceMessageV2?.message ||
-            message.viewOnceMessageV2Extension?.message ||
             message.documentWithCaptionMessage?.message ||
             {}
     }
@@ -27,13 +21,35 @@ function obtenerMensaje(m) {
     return message
 }
 
+function esVistaUnica(message = {}) {
+    return Boolean(
+        message.viewOnceMessage ||
+        message.viewOnceMessageV2 ||
+        message.viewOnceMessageV2Extension ||
+        message.imageMessage?.viewOnce ||
+        message.videoMessage?.viewOnce
+    )
+}
+
 const handler = async (sock, m, { chat, rawText = '' } = {}) => {
     chat = chat || m.key.remoteJid
 
+    const citado = await globalThis.sistema(
+        sock,
+        chat,
+        '𝘝𝘐𝘗 𝘉𝘖𝘛 🇦🇱'
+    )
+
+    const enviar = (contenido, opciones = {}) =>
+        sock.sendMessage(chat, contenido, {
+            ...opciones,
+            quoted: citado
+        })
+
     if (!chat?.endsWith('@g.us')) {
-        return sock.sendMessage(chat, {
+        return enviar({
             text: '*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*'
-        }, { quoted: m })
+        })
     }
 
     let metadata
@@ -43,13 +59,12 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
     } catch (error) {
         console.error('[N] Error:', error)
 
-        return sock.sendMessage(chat, {
+        return enviar({
             text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*'
-        }, { quoted: m })
+        })
     }
 
     const participantes = metadata.participants || []
-
     const esBot = m.key.fromMe === true
 
     const senderIds = [
@@ -80,9 +95,9 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         userInfo?.admin === 'superadmin'
 
     if (!esBot && !isAdmin) {
-        return sock.sendMessage(chat, {
+        return enviar({
             text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
-        }, { quoted: m })
+        })
     }
 
     const mentions = participantes
@@ -99,30 +114,36 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         message.documentMessage?.caption ||
         ''
 
-    // Obtener el texto original sin reconstruirlo con args
     const original = rawText || body
-
-    // Quitar solamente el comando y un espacio separador
     const texto = original.replace(/^\.n[ \t]?/i, '')
 
-    const quoted =
-        message.extendedTextMessage
-            ?.contextInfo
-            ?.quotedMessage
+    const contextInfo =
+        message.extendedTextMessage?.contextInfo ||
+        message.imageMessage?.contextInfo ||
+        message.videoMessage?.contextInfo ||
+        message.documentMessage?.contextInfo
+
+    const quoted = contextInfo?.quotedMessage
 
     const nombreGrupo = metadata.subject || 'Grupo'
     const footer = `\n\n> ${nombreGrupo}`
 
     // .n texto
     if (texto.trim().length) {
-        return sock.sendMessage(chat, {
+        return enviar({
             text: texto + footer,
             mentions
-        }, { quoted: m })
+        })
     }
 
     // .n respondiendo a un mensaje
     if (quoted) {
+        if (esVistaUnica(quoted)) {
+            return enviar({
+                text: '*𝘌𝘴𝘵𝘦 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘦𝘴 𝘥𝘦 𝘷𝘪𝘴𝘵𝘢 𝘶́𝘯𝘪𝘤𝘢. 𝘗𝘪𝘥𝘦 𝘲𝘶𝘦 𝘵𝘦 𝘭𝘰 𝘳𝘦𝘦𝘯𝘷𝘪́𝘦𝘯 𝘤𝘰𝘮𝘰 𝘶𝘯 𝘮𝘦𝘯𝘴𝘢𝘫𝘦 𝘯𝘰𝘳𝘮𝘢𝘭.*'
+            })
+        }
+
         const quotedMsg = obtenerMensaje({
             message: quoted
         })
@@ -131,9 +152,9 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         const contenido = quotedMsg[type]
 
         if (!type) {
-            return sock.sendMessage(chat, {
+            return enviar({
                 text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘪𝘥𝘦𝘯𝘵𝘪𝘧𝘪𝘤𝘢𝘳 𝘦𝘭 𝘮𝘦𝘯𝘴𝘢𝘫𝘦.*'
-            }, { quoted: m })
+            })
         }
 
         let msg = {}
@@ -188,14 +209,12 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
 
         msg.mentions = mentions
 
-        return sock.sendMessage(chat, msg, {
-            quoted: m
-        })
+        return enviar(msg)
     }
 
-    return sock.sendMessage(chat, {
+    return enviar({
         text: '*𝘜𝘴𝘢: .n texto o responde a un mensaje con .n*'
-    }, { quoted: m })
+    })
 }
 
 handler.command = ['n']
