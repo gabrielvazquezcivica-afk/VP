@@ -205,7 +205,7 @@ const handler = async (sock, msg, { chat, args }) => {
 }
 
 handler.command = ['antilink']
-handler.help = ['antilink on', 'antilink off']
+handler.help = ['antilink on/off']
 handler.tags = ['grupo']
 handler.menu = true
 handler.group = true
