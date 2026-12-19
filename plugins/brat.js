@@ -6,7 +6,9 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { Image } from 'node-webpmux'
+import webpmux from 'node-webpmux'
+
+const { Image } = webpmux
 
 const ejecutar = promisify(execFile)
 
