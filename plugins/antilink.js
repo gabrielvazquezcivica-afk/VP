@@ -180,7 +180,7 @@ const handler = async (sock, msg, { chat, args }) => {
         guardarConfig(config)
 
         return sock.sendMessage(chat, {
-            text: '✅ *𝘈𝘕𝘛𝘐𝘓𝘐𝘕𝘒 𝘈𝘊𝘛𝘐𝘝𝘈𝘋𝘖*\n\n> 𝘓𝘰𝘴 𝘦𝘯𝘭𝘢𝘤𝘦𝘴 𝘥𝘦 𝘭𝘰𝘴 𝘮𝘪𝘦𝘮𝘣𝘳𝘰𝘴 𝘴𝘦𝘳𝘢́𝘯 𝘦𝘭𝘪𝘮𝘪𝘯𝘢𝘥𝘰𝘴.\n> 𝘓𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘴 𝘴𝘪́ 𝘱𝘶𝘦𝘥𝘦𝘯 𝘦𝘯𝘷𝘪𝘢𝘳 𝘦𝘯𝘭𝘢𝘤𝘦𝘴.'
+            text: '✅ *𝘈𝘕𝘛𝘐𝘓𝘐𝘕𝘒 𝘈𝘊𝘛𝘐𝘝𝘈𝘋𝘖.*'
         }, { quoted: msg })
     }
 
@@ -195,7 +195,7 @@ const handler = async (sock, msg, { chat, args }) => {
         guardarConfig(config)
 
         return sock.sendMessage(chat, {
-            text: '🔕 *𝘈𝘕𝘛𝘐𝘓𝘐𝘕𝘒 𝘋𝘌𝘚𝘈𝘊𝘛𝘐𝘝𝘈𝘋𝘖*\n\n> 𝘓𝘢 𝘱𝘳𝘰𝘵𝘦𝘤𝘤𝘪𝘰́𝘯 𝘥𝘦 𝘦𝘯𝘭𝘢𝘤𝘦𝘴 𝘩𝘢 𝘴𝘪𝘥𝘰 𝘥𝘦𝘴𝘢𝘤𝘵𝘪𝘷𝘢𝘥𝘢.'
+            text: '🔕 *𝘈𝘕𝘛𝘐𝘓𝘐𝘕𝘒 𝘋𝘌𝘚𝘈𝘊𝘛𝘐𝘝𝘈𝘋𝘖.*'
         }, { quoted: msg })
     }
 
