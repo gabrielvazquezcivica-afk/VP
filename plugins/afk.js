@@ -1,3 +1,4 @@
+
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -6,6 +7,10 @@ const DB_FILE = path.join(DB_DIR, 'afk.json')
 
 if (!fs.existsSync(DB_DIR)) {
     fs.mkdirSync(DB_DIR, { recursive: true })
+}
+
+function normalizarJid(jid = '') {
+    return String(jid).replace(/:\d+@/, '@').trim()
 }
 
 function cargarAFK() {
@@ -38,16 +43,15 @@ function guardarAFK() {
     }
 }
 
-function normalizarJid(jid = '') {
-    return String(jid).replace(/:\d+@/, '@').trim()
-}
-
 function crearClave(botId, jid) {
     return `${botId}:${normalizarJid(jid)}`
 }
 
 function tiempoAFK(inicio) {
-    let segundos = Math.floor((Date.now() - inicio) / 1000)
+    let segundos = Math.max(
+        0,
+        Math.floor((Date.now() - inicio) / 1000)
+    )
 
     const dias = Math.floor(segundos / 86400)
     segundos %= 86400
@@ -70,6 +74,7 @@ function tiempoAFK(inicio) {
     return partes.join(', ')
 }
 
+// ─── OBTENER CONTEXTOS ───
 function obtenerContextos(message) {
     const contextos = []
     const visitados = new Set()
@@ -96,7 +101,40 @@ function obtenerContextos(message) {
     return contextos
 }
 
-// ─── PROCESAR MENSAJES AFK ───
+// ─── IDENTIFICACIONES DE USUARIOS ───
+function obtenerIdsParticipante(participante) {
+    if (!participante) return []
+
+    return [
+        participante.id,
+        participante.jid,
+        participante.lid,
+        participante.phoneNumber
+    ]
+        .filter(Boolean)
+        .map(normalizarJid)
+}
+
+function obtenerIdsRelacionados(metadata, jid) {
+    const ids = new Set([normalizarJid(jid)])
+
+    if (!metadata?.participants) return ids
+
+    for (const participante of metadata.participants) {
+        const identificaciones =
+            obtenerIdsParticipante(participante)
+
+        if (identificaciones.some(id => ids.has(id))) {
+            for (const id of identificaciones) {
+                ids.add(id)
+            }
+        }
+    }
+
+    return ids
+}
+
+// ─── SISTEMA AFK ───
 globalThis.processAfkMessage = async (
     sock,
     msg,
@@ -119,35 +157,53 @@ globalThis.processAfkMessage = async (
             afkUsers.delete(claveUsuario)
             guardarAFK()
 
-            const duracion = tiempoAFK(usuarioAFK.time)
-
             await sock.sendMessage(chat, {
                 text:
                     `╭━━〔 🟢 REGRESÓ 〕━━⬣\n` +
                     `┃ 👤 @${sender.split('@')[0]}\n` +
-                    `┃ ⏱️ Estuvo AFK: ${duracion}\n` +
+                    `┃ ⏱️ Estuvo AFK: ${tiempoAFK(usuarioAFK.time)}\n` +
                     `╰━━━━━━━━━━━━⬣`,
                 mentions: [sender]
-            })
-        }
+    }, {
+        quoted: msg
+    })
+}
 
-        // ─── DETECTAR MENCIONES Y RESPUESTAS ───
+        // ─── OBTENER CONTEXTOS ───
         const contextos = obtenerContextos(msg.message)
 
-        const mencionados = new Set()
+        const idsDetectados = new Set()
 
         for (const contexto of contextos) {
+            // Menciones
             for (const jid of contexto.mentionedJid || []) {
-                mencionados.add(normalizarJid(jid))
+                if (jid) {
+                    idsDetectados.add(normalizarJid(jid))
+                }
             }
 
+            // Respuestas a mensajes
             if (contexto.participant) {
-                mencionados.add(
+                idsDetectados.add(
                     normalizarJid(contexto.participant)
                 )
             }
         }
 
+        if (!idsDetectados.size) return
+
+        // ─── METADATA DEL GRUPO ───
+        let metadata = null
+
+        if (chat.endsWith('@g.us')) {
+            try {
+                metadata = await sock.groupMetadata(chat)
+            } catch (error) {
+                console.error('[AFK METADATA]', error)
+            }
+        }
+
+        // ─── BUSCAR USUARIOS AFK ───
         const avisados = new Set()
 
         for (const [clave, datos] of afkUsers) {
@@ -155,24 +211,50 @@ globalThis.processAfkMessage = async (
 
             const jidAFK = normalizarJid(datos.jid)
 
-            if (!jidAFK || jidAFK === normalizarJid(sender)) {
+            if (!jidAFK) continue
+
+            if (jidAFK === normalizarJid(sender)) {
                 continue
             }
 
-            let fueMencionado = mencionados.has(jidAFK)
+            const idsAFK = obtenerIdsRelacionados(
+                metadata,
+                jidAFK
+            )
 
-            // En chats privados, detectar al usuario AFK
-            // mediante el chat donde activó su estado.
-            if (
-                !chat.endsWith('@g.us') &&
-                normalizarJid(datos.chat) === normalizarJid(chat)
-            ) {
-                fueMencionado = true
+            const idsObjetivo = obtenerIdsRelacionados(
+                metadata,
+                [...idsDetectados][0]
+            )
+
+            // Comparar todas las identificaciones conocidas
+            let coincide = false
+
+            for (const id of idsAFK) {
+                if (idsDetectados.has(id) || idsObjetivo.has(id)) {
+                    coincide = true
+                    break
+                }
             }
 
-            if (!fueMencionado || avisados.has(jidAFK)) {
-                continue
+            // Comparar también las menciones restantes
+            if (!coincide) {
+                for (const idDetectado of idsDetectados) {
+                    const relacionados = obtenerIdsRelacionados(
+                        metadata,
+                        idDetectado
+                    )
+
+                    if ([...idsAFK].some(id =>
+                        relacionados.has(id)
+                    )) {
+                        coincide = true
+                        break
+                    }
+                }
             }
+
+            if (!coincide || avisados.has(jidAFK)) continue
 
             avisados.add(jidAFK)
 
@@ -205,7 +287,8 @@ const handler = async (sock, msg, {
     const botId = botInfo?.id || 'principal'
     const clave = crearClave(botId, sender)
 
-    const motivo = args.join(' ').trim() || 'No especificó un motivo'
+    const motivo =
+        args.join(' ').trim() || 'No especificó un motivo'
 
     afkUsers.set(clave, {
         jid: sender,
