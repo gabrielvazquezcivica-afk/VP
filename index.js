@@ -469,22 +469,36 @@ async function handleMessages(sock, update, botInfo = {}) {
             }
 
                         // ─── ANTILINK ───
-            if (chat.endsWith('@g.us')) {
-                await globalThis.checkAntiLink?.(sock, msg)
-            }
+if (chat.endsWith('@g.us')) {
+    await globalThis.checkAntiLink?.(sock, msg)
+}
 
-            // ─── SOLO COMANDOS ───
-            const originalText = getMessageText(msg.message)
-            const text = originalText.trim()
+// ─── SISTEMA AFK ───
+const originalText = getMessageText(msg.message)
+const text = originalText.trim()
 
-            if (!text.startsWith(PREFIX)) continue
+const afkCommand =
+    text.startsWith(PREFIX) &&
+    text.slice(PREFIX.length).trim()
+        .split(/\s+/)[0]?.toLowerCase() === 'afk'
 
-            const args = text.slice(PREFIX.length).trim().split(/\s+/)
+await globalThis.processAfkMessage?.(sock, msg, {
+    chat,
+    sender,
+    userName: msg.pushName || sender.split('@')[0],
+    botId,
+    isAfkCommand: afkCommand
+})
 
-            command = (args.shift() || '').toLowerCase()
-            const commandText = args.join(' ')
+// ─── SOLO COMANDOS ───
+if (!text.startsWith(PREFIX)) continue
 
-            if (!command) continue
+const args = text.slice(PREFIX.length).trim().split(/\s+/)
+
+command = (args.shift() || '').toLowerCase()
+const commandText = args.join(' ')
+
+if (!command) continue
 
             const ownerJids = getOwnerJids(sock)
 
