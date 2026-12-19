@@ -468,6 +468,11 @@ async function handleMessages(sock, update, botInfo = {}) {
                 }
             }
 
+                        // ─── ANTILINK ───
+            if (chat.endsWith('@g.us')) {
+                await globalThis.checkAntiLink?.(sock, msg)
+            }
+
             // ─── SOLO COMANDOS ───
             const originalText = getMessageText(msg.message)
             const text = originalText.trim()
