@@ -8,14 +8,13 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import webpmux from 'node-webpmux'
 
-const { Image } = webpmux
-
 const ejecutar = promisify(execFile)
+const { Image } = webpmux
 
 const API_URL = 'https://api.evogb.org/tools/brat'
 const API_KEY = 'evogb-R1Mofv5G'
 
-// ─── EXIF DEL STICKER ───
+// ─── EXIF ───
 
 function crearExif(autor) {
     const json = Buffer.from(JSON.stringify({
@@ -23,9 +22,9 @@ function crearExif(autor) {
         'sticker-pack-name': '',
         'sticker-pack-publisher': autor,
         emojis: []
-    }), 'utf8')
+    }))
 
-    const exifHeader = Buffer.from([
+    const header = Buffer.from([
         0x49, 0x49, 0x2A, 0x00,
         0x08, 0x00, 0x00, 0x00,
         0x01, 0x00,
@@ -37,10 +36,10 @@ function crearExif(autor) {
         0x00, 0x00
     ])
 
-    return Buffer.concat([exifHeader, json])
+    return Buffer.concat([header, json])
 }
 
-// ─── OBTENER TEXTO ───
+// ─── MENSAJES ───
 
 function desenvolverMensaje(message = {}) {
     while (
@@ -78,12 +77,12 @@ function obtenerTextoCitado(msg) {
         contenido.videoMessage?.contextInfo ||
         contenido.documentMessage?.contextInfo
 
-    if (!context?.quotedMessage) return ''
-
-    return obtenerTexto(context.quotedMessage)
+    return context?.quotedMessage
+        ? obtenerTexto(context.quotedMessage)
+        : ''
 }
 
-// ─── CONVERTIR A WEBP ───
+// ─── CONVERSIÓN ───
 
 async function convertirSticker(archivo, animado) {
     const carpeta = await fs.mkdtemp(
@@ -100,31 +99,62 @@ async function convertirSticker(archivo, animado) {
 
         await fs.writeFile(entrada, archivo)
 
-        const filtros = animado
-            ? 'fps=15,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
-            : 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
+        const escala =
+            'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,' +
+            'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
 
         const argumentos = [
+            '-hide_banner',
+            '-loglevel', 'error',
             '-y',
             '-i', entrada,
-            '-vf', filtros,
-            '-vcodec', 'libwebp',
-            '-lossless', '0',
-            '-q:v', '70',
-            '-preset', 'default',
-            '-loop', '0',
-            '-an',
-            '-vsync', '0',
-            '-f', 'webp',
-            salida
+            '-vf', animado
+                ? `fps=15,${escala}`
+                : escala
         ]
 
+        if (animado) {
+            argumentos.push(
+                '-c:v', 'libwebp_anim',
+                '-lossless', '0',
+                '-q:v', '65',
+                '-compression_level', '4',
+                '-loop', '0',
+                '-an',
+                '-vsync', '0'
+            )
+        } else {
+            argumentos.push(
+                '-frames:v', '1',
+                '-c:v', 'libwebp',
+                '-lossless', '0',
+                '-q:v', '75',
+                '-compression_level', '6',
+                '-an'
+            )
+        }
+
+        argumentos.push(
+            '-f', 'webp',
+            salida
+        )
+
         await ejecutar('ffmpeg', argumentos, {
-            timeout: 60000,
-            maxBuffer: 10 * 1024 * 1024
+            timeout: 120000,
+            maxBuffer: 20 * 1024 * 1024
         })
 
-        return await fs.readFile(salida)
+        const resultado = await fs.readFile(salida)
+
+        if (
+            resultado.length < 30 ||
+            resultado.toString('ascii', 0, 4) !== 'RIFF' ||
+            resultado.toString('ascii', 8, 12) !== 'WEBP'
+        ) {
+            throw new Error('FFmpeg generó un WebP inválido.')
+        }
+
+        return resultado
 
     } finally {
         await fs.rm(carpeta, {
@@ -134,7 +164,7 @@ async function convertirSticker(archivo, animado) {
     }
 }
 
-// ─── AGREGAR AUTOR EXIF ───
+// ─── METADATOS ───
 
 async function agregarExif(archivo, autor) {
     const imagen = new Image()
@@ -148,11 +178,20 @@ async function agregarExif(archivo, autor) {
     )
 
     try {
-        const salida = path.join(carpeta, 'sticker.webp')
+        const salida = path.join(carpeta, 'final.webp')
 
         await imagen.save(salida)
 
-        return await fs.readFile(salida)
+        const resultado = await fs.readFile(salida)
+
+        if (
+            resultado.toString('ascii', 0, 4) !== 'RIFF' ||
+            resultado.toString('ascii', 8, 12) !== 'WEBP'
+        ) {
+            throw new Error('El WebP con EXIF no es válido.')
+        }
+
+        return resultado
 
     } finally {
         await fs.rm(carpeta, {
@@ -162,7 +201,7 @@ async function agregarExif(archivo, autor) {
     }
 }
 
-// ─── COMANDO BRAT ───
+// ─── HANDLER ───
 
 const handler = async (
     sock,
@@ -176,22 +215,20 @@ const handler = async (
     }
 ) => {
     try {
-        const textoArgumentos = args.join(' ').trim()
-        const textoCitado = obtenerTextoCitado(msg)
-
-        const texto = textoArgumentos || textoCitado
+        const texto = args.join(' ').trim() ||
+            obtenerTextoCitado(msg)
 
         if (!texto) {
             return sock.sendMessage(chat, {
                 text: `🟢 *𝘉𝘙𝘈𝘛 𝘚𝘛𝘐𝘊𝘒𝘌𝘙𝘚*
 
-> Escribe un texto o responde a un mensaje de texto.
+> Escribe un texto o responde a un mensaje.
 
 *Ejemplos:*
 > .brat Hola mundo
 > .bratv Hola mundo
 
-> También puedes responder a un mensaje con .brat o .bratv.`
+> .brat o .bratv respondiendo a un texto también funciona.`
             }, { quoted: msg })
         }
 
@@ -221,29 +258,41 @@ const handler = async (
         const archivo = Buffer.from(response.data)
 
         if (!archivo.length) {
-            throw new Error('La API no devolvió contenido.')
+            throw new Error('La API devolvió un archivo vacío.')
         }
 
-        // Convertir a sticker WebP
+        // Comprobar que la respuesta sea una imagen
+        const tipo = response.headers['content-type'] || ''
+
+        if (
+            tipo.includes('application/json') ||
+            tipo.includes('text/html')
+        ) {
+            throw new Error(
+                `La API devolvió una respuesta inesperada: ${tipo}`
+            )
+        }
+
+        // Convertir según el tipo solicitado
         const stickerBase = await convertirSticker(
             archivo,
             animado
         )
 
-        // Nombre del creador
+        // Obtener nombre del creador
         const autor =
             userName ||
             msg.pushName ||
             sender?.split('@')[0] ||
             'Usuario'
 
-        // Agregar metadatos EXIF
+        // Agregar EXIF
         const sticker = await agregarExif(
             stickerBase,
             autor
         )
 
-        // Enviar sticker
+        // Enviar exclusivamente como sticker
         await sock.sendMessage(chat, {
             sticker
         }, {
@@ -258,16 +307,13 @@ const handler = async (
         })
 
     } catch (error) {
-        console.error(
-            '[BRAT]',
-            error.response?.data || error.message
-        )
+        console.error('[BRAT ERROR]', error.message)
 
         await sock.sendMessage(chat, {
             text: `❌ *𝘌𝘙𝘙𝘖𝘙 𝘉𝘙𝘈𝘛*
 
 > No se pudo crear el sticker.
-> Comprueba que FFmpeg esté disponible e inténtalo nuevamente.`
+> ${error.message}`
         }, {
             quoted: msg
         })
