@@ -1,111 +1,129 @@
 
 import axios from 'axios'
+import sharp from 'sharp'
 
-const API_URL = 'https://api.evogb.org/generate/gay'
-const API_KEY = 'evogb-R1Mofv5G'
-const AUDIO_URL = 'https://files.catbox.moe/h483d8.mp4'
+const AUDIO_CATBOX = 'https://files.catbox.moe/h483d8.mp4'
 
-const FRASES_GAY2 = [
-    '💅🏳️‍🌈 ¡Tanto brillo y todavía no te alcanza para pasar desapercibido! 😂',
-    '😭✨ ¡El arcoíris te vio y dijo: ese es de los míos!',
-    '💅👑 ¡Llegó la diva, escondan las coronas! 😂',
-    '🏳️‍🌈🤣 ¡Ni Google Maps encuentra tanta pluma en un solo lugar!',
-    '💃✨ ¡Camina con cuidado que se te cae el glamour!',
-    '😭💅 ¡Tu nivel de diva necesita actualización!',
-    '🌈😂 ¡El arcoíris acaba de reclamarte como familiar!',
-    '👠💖 ¡Mucho estilo, pero ¿dónde dejaste la humildad?!',
-    '💅🤣 ¡Hasta las pasarelas se ponen nerviosas cuando apareces!',
-    '🏳️‍🌈😭 ¡No eres cualquier persona, eres edición brillante!',
-    '✨💃 ¡Se activó el modo diva sin posibilidad de cancelación!',
-    '😂👑 ¡La corona te queda grande, pero el drama te queda perfecto!',
-    '🌈💅 ¡El arcoíris ya te tiene en favoritos!',
-    '😭✨ ¡Tanta actitud y ni una pizca de discreción!'
-]
-
-const normalizarJid = jid => {
-    if (!jid) return ''
-    return String(jid).replace(/:\d+@/, '@').toLowerCase()
-}
-
-const handler = async (sock, msg, { chat, args }) => {
+const handler = async (sock, msg, { chat, sender, args }) => {
     try {
-        const context =
-            msg.message?.extendedTextMessage?.contextInfo ||
-            msg.message?.imageMessage?.contextInfo ||
-            msg.message?.videoMessage?.contextInfo ||
+        const normalizarJid = jid =>
+            jid ? String(jid).replace(/:\d+@/, '@') : ''
+
+        const mensaje = msg.message || {}
+
+        const contextInfo =
+            mensaje.extendedTextMessage?.contextInfo ||
+            mensaje.imageMessage?.contextInfo ||
+            mensaje.videoMessage?.contextInfo ||
+            mensaje.documentMessage?.contextInfo ||
             {}
 
-        let target =
-            context.mentionedJid?.[0] ||
-            context.participant ||
-            null
+        const menciones = contextInfo.mentionedJid || []
 
-        if (!target && args?.length) {
-            const numero = args.join('').replace(/\D/g, '')
-            if (numero) target = `${numero}@s.whatsapp.net`
+        let objetivo = menciones.find(jid =>
+            normalizarJid(jid) !== normalizarJid(sender)
+        )
+
+        if (!objetivo && contextInfo.participant) {
+            objetivo = contextInfo.participant
         }
 
-        if (!target) {
+        if (!objetivo && args?.length) {
+            const numero = args.join('').replace(/\D/g, '')
+            if (numero) objetivo = `${numero}@s.whatsapp.net`
+        }
+
+        if (!objetivo) {
             return sock.sendMessage(chat, {
-                text: '𝘔𝘦𝘯𝘤𝘪𝘰𝘯𝘢 𝘢 𝘶𝘯 𝘶𝘴𝘶𝘢𝘳𝘪𝘰 𝘰 𝘳𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘢 𝘴𝘶 𝘮𝘦𝘯𝘴𝘢𝘫𝘦.'
+                text: '𝘔𝘦𝘯𝘤𝘪𝘰𝘯𝘢 𝘢 𝘢𝘭𝘨𝘶𝘪𝘦𝘯 𝘰 𝘳𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘢 𝘴𝘶 𝘮𝘦𝘯𝘴𝘢𝘫𝘦.'
             }, { quoted: msg })
         }
 
-        let profileUrl
+        let fotoUrl
 
         try {
-            profileUrl = await sock.profilePictureUrl(target, 'image')
+            fotoUrl = await sock.profilePictureUrl(objetivo, 'image')
         } catch {
             return sock.sendMessage(chat, {
-                text: '𝘕𝘰 𝘱𝘶𝘥𝘦 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘧𝘰𝘵𝘰 𝘥𝘦 𝘱𝘦𝘳𝘧𝘪𝘭 𝘥𝘦 𝘦𝘴𝘦 𝘶𝘴𝘶𝘢𝘳𝘪𝘰.'
+                text: '𝘕𝘰 𝘱𝘶𝘥𝘦 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘴𝘶 𝘧𝘰𝘵𝘰 𝘥𝘦 𝘱𝘦𝘳𝘧𝘪𝘭.'
             }, { quoted: msg })
         }
 
-        const response = await axios.get(API_URL, {
-            params: {
-                method: 'local',
-                url: profileUrl,
-                mode: 'diagonal',
-                resize: 'true'
-            },
-            headers: {
-                'x-api-key': API_KEY,
-                Accept: '*/*'
-            },
+        const respuesta = await axios.get(fotoUrl, {
             responseType: 'arraybuffer',
-            timeout: 60000
+            timeout: 20000
         })
 
-        const imageBuffer = Buffer.from(response.data)
+        const foto = Buffer.from(respuesta.data)
 
-        if (!imageBuffer.length) {
-            throw new Error('La API no devolvió una imagen.')
-        }
+        const base = await sharp(foto)
+            .rotate()
+            .resize(900, 900, {
+                fit: 'inside',
+                withoutEnlargement: true
+            })
+            .png()
+            .toBuffer()
 
-        const frase =
-            FRASES_GAY2[
-                Math.floor(Math.random() * FRASES_GAY2.length)
-            ]
+        const metadata = await sharp(base).metadata()
+        const width = metadata.width
+        const height = metadata.height
+
+        const filtro = `
+        <svg width="${width}" height="${height}"
+        xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <linearGradient id="rainbow"
+                x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#ff0000"/>
+                    <stop offset="17%" stop-color="#ff9900"/>
+                    <stop offset="34%" stop-color="#ffff00"/>
+                    <stop offset="51%" stop-color="#00ff00"/>
+                    <stop offset="68%" stop-color="#0099ff"/>
+                    <stop offset="85%" stop-color="#6633ff"/>
+                    <stop offset="100%" stop-color="#ff00cc"/>
+                </linearGradient>
+            </defs>
+            <rect width="100%" height="100%"
+            fill="url(#rainbow)" opacity="0.38"/>
+        </svg>`
+
+        const imagenFinal = await sharp(base)
+            .composite([{
+                input: Buffer.from(filtro),
+                blend: 'over'
+            }])
+            .jpeg({ quality: 90 })
+            .toBuffer()
+
+        const frases = [
+            '🌈😂 ¡Tanto brillo y todavía no encuentras el interruptor!',
+            '💅🤣 ¡Llegó la estrella del drama, apaguen las luces!',
+            '😭✨ ¡El arcoíris ya te tiene en su lista de invitados!',
+            '🏳️‍🌈😂 ¡Ni el filtro puede competir con tanto color!',
+            '💃🤣 ¡Mucho espectáculo y todavía no empieza la función!',
+            '👑💅 ¡La diva del grupo acaba de hacer su entrada triunfal!'
+        ]
+
+        const frase = frases[Math.floor(Math.random() * frases.length)]
 
         await sock.sendMessage(chat, {
-            image: imageBuffer,
-            caption: `🏳️‍🌈 𝘎𝘈𝘠 𝘛𝘌𝘚𝘛 🏳️‍🌈\n\n${frase}`
+            image: imagenFinal,
+            caption: `${frase}\n\n🏳️‍🌈😂`,
+            mentions: [objetivo]
         }, { quoted: msg })
 
         await sock.sendMessage(chat, {
-            video: { url: AUDIO_URL },
-            mimetype: 'video/mp4',
-            caption: '😂🏳️‍🌈'
+            audio: { url: AUDIO_CATBOX },
+            mimetype: 'audio/mp4',
+            ptt: false
         }, { quoted: msg })
 
     } catch (error) {
-        console.error(
-            'Error en gay2:',
-            error.response?.data || error.message
-        )
+        console.error('Error en gay2:', error.response?.data || error.message)
 
         await sock.sendMessage(chat, {
-            text: '𝘖𝘤𝘶𝘳𝘳𝘪𝘰 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘨𝘦𝘯𝘦𝘳𝘢𝘳 𝘭𝘢 𝘪𝘮𝘢𝘨𝘦𝘯.'
+            text: '𝘖𝘤𝘶𝘳𝘳𝘪𝘰 𝘶𝘯 𝘦𝘳𝘳𝘰𝘳 𝘢𝘭 𝘦𝘫𝘦𝘤𝘶𝘵𝘢𝘳 𝘦𝘭 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.'
         }, { quoted: msg })
     }
 }
