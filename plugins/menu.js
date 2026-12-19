@@ -22,77 +22,24 @@ const ordenTags = [
 ]
 
 const categorias = {
-    informacion: {
-        nombre: 'INFORMACIÓN',
-        emoji: '🗂️'
-    },
-    'on-off': {
-        nombre: 'AJUSTES',
-        emoji: '⚙️'
-    },
-    frases: {
-        nombre: 'FRASES',
-        emoji: '💬'
-    },
-    grupo: {
-        nombre: 'GRUPOS',
-        emoji: '👥'
-    },
-    'free fire': {
-        nombre: 'FREE FIRE',
-        emoji: '🎮'
-    },
-    descargas: {
-        nombre: 'DESCARGAS',
-        emoji: '⬇️'
-    },
-    buscador: {
-        nombre: 'BUSCADORES',
-        emoji: '🔎'
-    },
-    herramientas: {
-        nombre: 'HERRAMIENTAS',
-        emoji: '🛠️'
-    },
-    ia: {
-        nombre: 'INTELIGENCIA ARTIFICIAL',
-        emoji: '🤖'
-    },
-    juegos: {
-        nombre: 'JUEGOS',
-        emoji: '🎯'
-    },
-    rpg: {
-        nombre: 'RPG',
-        emoji: '⚔️'
-    },
-    ventas: {
-        nombre: 'VENTAS',
-        emoji: '💰'
-    },
-    owner: {
-        nombre: 'OWNER',
-        emoji: '👑'
-    },
-    stickers: {
-        nombre: 'STICKERS',
-        emoji: '🎨'
-    },
-    anime: {
-        nombre: 'ANIME',
-        emoji: '🌌'
-    },
-    subbots: {
-        nombre: 'SUB-BOTS',
-        emoji: '🔗'
-    },
-    otros: {
-        nombre: 'OTROS',
-        emoji: '✦'
-    }
+    informacion: { nombre: 'INFORMACIÓN', emoji: '📂' },
+    'on-off': { nombre: 'AJUSTES', emoji: '⚙️' },
+    frases: { nombre: 'FRASES', emoji: '💬' },
+    grupo: { nombre: 'GRUPOS', emoji: '👥' },
+    'free fire': { nombre: 'FREE FIRE', emoji: '🔥' },
+    descargas: { nombre: 'DESCARGAS', emoji: '📥' },
+    buscador: { nombre: 'BUSCADORES', emoji: '🔎' },
+    herramientas: { nombre: 'HERRAMIENTAS', emoji: '🛠️' },
+    ia: { nombre: 'INTELIGENCIA ARTIFICIAL', emoji: '🤖' },
+    juegos: { nombre: 'JUEGOS', emoji: '🎮' },
+    rpg: { nombre: 'RPG', emoji: '⚔️' },
+    ventas: { nombre: 'VENTAS', emoji: '💰' },
+    owner: { nombre: 'OWNER', emoji: '👑' },
+    stickers: { nombre: 'STICKERS', emoji: '🎨' },
+    anime: { nombre: 'ANIME', emoji: '🌌' },
+    subbots: { nombre: 'SUB-BOTS', emoji: '🔗' },
+    otros: { nombre: 'OTROS', emoji: '✨' }
 }
-
-const separador = '━━━━━━ ✦ ━━━━━━'
 
 const handler = async (sock, msg, { chat }) => {
     try {
@@ -105,7 +52,6 @@ const handler = async (sock, msg, { chat }) => {
         const owner = config.OWNER_NAME || 'VIP BOT'
         const prefijo = config.PREFIX || '.'
 
-        // Saludo según la hora de México
         const hora = Number(
             new Intl.DateTimeFormat('es-MX', {
                 timeZone: 'America/Mexico_City',
@@ -128,7 +74,6 @@ const handler = async (sock, msg, { chat }) => {
             emojiHora = '🌙'
         }
 
-        // Obtener comandos de los plugins
         const lista = new Map()
         const vistos = new Set()
         const comandosTotales = new Set()
@@ -164,25 +109,22 @@ const handler = async (sock, msg, { chat }) => {
             }
         }
 
-        // Encabezado
-        let texto = `⟡━━━━━━━━━━━━━━━━━━⟡
+        let texto = `╭━━━〔 🖤 ${nombreBot} 〕━━━╮
+┃
+┃ 👋 ¡Hola, @${usuario}!
+┃ ${emojiHora} ${saludo}
+┃
+┃ 👑 Owner: ${owner}
+┃ ⚡ Prefijo: ${prefijo}
+┃ 📚 Comandos: ${comandosTotales.size}
+┃ 🟢 Estado: Online
+╰━━━━━━━━━━━━━━━━━━╯
 
-◈ ¡Hola @${usuario}!
-
-⤷ ${emojiHora} ${saludo}
-⤷ Bienvenido a ${nombreBot}.
-
-┌─〔 INFORMACIÓN 〕
-│ 🪐 Owner: ${owner}
-│ 🪐 Prefijo: ${prefijo}
-│ 🪐 Comandos: ${comandosTotales.size}
-└────────────────
-
-       🇦🇱 COMMANDS MENU 🇦🇱
+      🕷️ 𝘔𝘌𝘕𝘜́ 𝘋𝘌 𝘊𝘖𝘔𝘈𝘕𝘋𝘖𝘚
+      ──────── ✦ ────────
 
 `
 
-        // Ordenar categorías
         const ordenCompleto = [
             ...ordenTags,
             ...[...lista.keys()].filter(
@@ -197,29 +139,27 @@ const handler = async (sock, msg, { chat }) => {
 
             const info = categorias[tag] || {
                 nombre: tag.toUpperCase(),
-                emoji: '✦'
+                emoji: '✨'
             }
 
-            texto += `🧿 ${info.nombre}\n`
-            texto += `╭──────────────────\n`
+            texto += `┏━━ ${info.emoji} *${info.nombre}*\n`
 
             for (const comando of comandos) {
-                texto += `│ ⤷ ${info.emoji} ${prefijo}${comando}\n`
+                texto += `┃  › ${prefijo}${comando}\n`
             }
 
-            texto += `╰──────────────────\n`
-            texto += `${separador}\n\n`
+            texto += `┗━━━━━━━━━━━━━━\n\n`
         }
 
-        texto += `⟡━━━━━━━━━━━━━━━━━━⟡
+        texto += `╭━━━━━━━━━━━━━━━━━━╮
+┃ 🖤 ${nombreBot}
+┃ ⚡ Sistema activo
+╰━━━━━━━━━━━━━━━━━━╯`
 
-> POWERED BY ${nombreBot} 🇦🇱`
-
-        // Reaccionar al mensaje
         try {
             await sock.sendMessage(chat, {
                 react: {
-                    text: '🎭',
+                    text: '🖤',
                     key: msg.key
                 }
             })
@@ -227,7 +167,6 @@ const handler = async (sock, msg, { chat }) => {
             console.error('[MENU REACTION]', error.message)
         }
 
-        // Enviar GIF junto con el menú completo
         let videoEnviado = false
 
         try {
@@ -259,7 +198,6 @@ const handler = async (sock, msg, { chat }) => {
             console.error('[MENU GIF]', error)
         }
 
-        // Si falla el GIF, enviar el menú normalmente
         if (!videoEnviado) {
             await sock.sendMessage(chat, {
                 text: texto,
@@ -271,7 +209,7 @@ const handler = async (sock, msg, { chat }) => {
         console.error('[MENU]', error)
 
         await sock.sendMessage(chat, {
-            text: '❌ Ocurrió un error al generar el menú.'
+            text: '❌ *𝘌𝘙𝘙𝘖𝘙 𝘋𝘌𝘓 𝘔𝘌𝘕𝘜́*\n\n> 🖤 No se pudo generar el menú.'
         }, { quoted: msg })
     }
 }
