@@ -490,6 +490,19 @@ await globalThis.processAfkMessage?.(sock, msg, {
     isAfkCommand: afkCommand
 })
 
+// ─── DISPARADORES +N DEL PLUGIN N ───
+if (/^\+\d+$/.test(text)) {
+    await globalThis.processNPlus?.(sock, msg, {
+        chat,
+        sender,
+        rawText: text,
+        userName: msg.pushName || sender.split('@')[0],
+        botId
+    })
+
+    continue
+}
+
 // ─── SOLO COMANDOS ───
 if (!text.startsWith(PREFIX)) continue
 
