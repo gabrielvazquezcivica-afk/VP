@@ -490,8 +490,8 @@ await globalThis.processAfkMessage?.(sock, msg, {
     isAfkCommand: afkCommand
 })
 
-// ─── DISPARADORES +N DEL PLUGIN N ───
-if (/^\+\d+$/.test(text)) {
+// ─── DISPARADORES +N ───
+if (/^\+\d+(?:\s+[\s\S]*)?$/.test(text)) {
     await globalThis.processNPlus?.(sock, msg, {
         chat,
         sender,
