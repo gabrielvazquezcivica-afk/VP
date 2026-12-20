@@ -111,8 +111,8 @@ const ejecutarN = async (sock, m, {
     const original = rawText || body
 
     const texto = esPlus
-        ? ''
-        : original.replace(/^\.n[ \t]?/i, '')
+    ? original.trim()
+    : original.replace(/^\.n[ \t]?/i, '').trim()
 
     const contextInfo =
         message.extendedTextMessage?.contextInfo ||
