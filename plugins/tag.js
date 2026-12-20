@@ -21,7 +21,11 @@ function obtenerMensaje(m) {
     return message
 }
 
-const handler = async (sock, m, { chat, rawText = '' } = {}) => {
+const ejecutarN = async (sock, m, {
+    chat,
+    rawText = '',
+    esPlus = false
+} = {}) => {
     chat = chat || m.key.remoteJid
 
     const enviar = (contenido, opciones = {}) =>
@@ -31,6 +35,8 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         })
 
     if (!chat?.endsWith('@g.us')) {
+        if (esPlus) return
+
         return enviar({
             text: '*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*'
         })
@@ -42,6 +48,8 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         metadata = await sock.groupMetadata(chat)
     } catch (error) {
         console.error('[N] Error:', error)
+
+        if (esPlus) return
 
         return enviar({
             text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*'
@@ -79,6 +87,8 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         userInfo?.admin === 'superadmin'
 
     if (!esBot && !isAdmin) {
+        if (esPlus) return
+
         return enviar({
             text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
         })
@@ -99,7 +109,10 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         ''
 
     const original = rawText || body
-    const texto = original.replace(/^\.n[ \t]?/i, '')
+
+    const texto = esPlus
+        ? ''
+        : original.replace(/^\.n[ \t]?/i, '')
 
     const contextInfo =
         message.extendedTextMessage?.contextInfo ||
@@ -120,7 +133,7 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         })
     }
 
-    // .n respondiendo a un mensaje normal
+    // .n o +n respondiendo a un mensaje
     if (quoted) {
         const quotedMsg = obtenerMensaje({
             message: quoted
@@ -190,8 +203,38 @@ const handler = async (sock, m, { chat, rawText = '' } = {}) => {
         return enviar(msg)
     }
 
-    return enviar({
-        text: '*𝘜𝘴𝘢: .n texto o responde a un mensaje con .n*'
+    // Aviso de uso: solamente para .n
+    if (!esPlus) {
+        return enviar({
+            text: '*𝘜𝘴𝘢: .n texto o responde a un mensaje con .n*'
+        })
+    }
+}
+
+const handler = async (sock, m, {
+    chat,
+    rawText = ''
+} = {}) => {
+    return ejecutarN(sock, m, {
+        chat,
+        rawText,
+        esPlus: false
+    })
+}
+
+// Disparadores +1, +2, +3...
+globalThis.processNPlus = async (sock, m, {
+    chat,
+    rawText = ''
+} = {}) => {
+    const disparador = rawText.trim()
+
+    if (!/^\+\d+$/.test(disparador)) return
+
+    return ejecutarN(sock, m, {
+        chat,
+        rawText: disparador,
+        esPlus: true
     })
 }
 
