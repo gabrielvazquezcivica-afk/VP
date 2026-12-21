@@ -35,12 +35,26 @@ function obtenerSticker(msg) {
 
     const quoted = unwrapMessage(context.quotedMessage)
 
+    console.log('[TIPOS DEL MENSAJE]', Object.keys(quoted))
+
+    const wrapper =
+        quoted.audioStickerMessage?.message ||
+        quoted.audioStickerMessage ||
+        quoted
+
+    const contenido = unwrapMessage(wrapper)
+    const sticker = contenido.stickerMessage || quoted.stickerMessage
+
+    console.log('[STICKER]', sticker ? Object.keys(sticker) : null)
+
     console.log(
-        '[STICKER INFO]',
-        JSON.stringify(quoted.stickerMessage, null, 2)
+        '[AUDIO]',
+        sticker?.audioMessage
+            ? Object.keys(sticker.audioMessage)
+            : 'No detectado'
     )
 
-    return quoted.stickerMessage || null
+    return sticker || null
 }
 
 function crearExif(autor) {
