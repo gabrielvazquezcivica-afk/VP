@@ -45,14 +45,22 @@ function obtenerSticker(msg) {
     const contenido = unwrapMessage(wrapper)
     const sticker = contenido.stickerMessage || quoted.stickerMessage
 
-    console.log('[STICKER]', sticker ? Object.keys(sticker) : null)
+    console.log('[MENSAJE ORIGINAL]', Object.keys(msg.message || {}))
 
-    console.log(
-        '[AUDIO]',
-        sticker?.audioMessage
-            ? Object.keys(sticker.audioMessage)
-            : 'No detectado'
-    )
+console.log(
+    '[MENSAJE CITADO]',
+    Object.keys(context.quotedMessage || {})
+)
+
+console.log(
+    '[STICKER]',
+    Boolean(quoted.stickerMessage)
+)
+
+console.log(
+    '[AUDIO]',
+    Boolean(quoted.stickerMessage?.audioMessage)
+)
 
     return sticker || null
 }
