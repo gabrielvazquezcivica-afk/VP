@@ -7,6 +7,7 @@ import webp from 'node-webpmux'
 
 import { downloadContentFromMessage } from '@whiskeysockets/baileys'
 
+// ─── DESENVOLVER MENSAJES ───
 function unwrapMessage(message) {
     let msg = message
 
@@ -16,7 +17,8 @@ function unwrapMessage(message) {
             msg.viewOnceMessage?.message ||
             msg.viewOnceMessageV2?.message ||
             msg.viewOnceMessageV2Extension?.message ||
-            msg.documentWithCaptionMessage?.message
+            msg.documentWithCaptionMessage?.message ||
+            msg.audioStickerMessage?.message
 
         if (!next) break
         msg = next
@@ -25,46 +27,23 @@ function unwrapMessage(message) {
     return msg || {}
 }
 
+// ─── OBTENER STICKER CITADO ───
 function obtenerSticker(msg) {
+    const message = unwrapMessage(msg.message)
+
     const context =
-        msg.message?.extendedTextMessage?.contextInfo ||
-        msg.message?.imageMessage?.contextInfo ||
-        msg.message?.videoMessage?.contextInfo
+        message.extendedTextMessage?.contextInfo ||
+        message.imageMessage?.contextInfo ||
+        message.videoMessage?.contextInfo
 
     if (!context?.quotedMessage) return null
 
     const quoted = unwrapMessage(context.quotedMessage)
 
-    console.log('[TIPOS DEL MENSAJE]', Object.keys(quoted))
-
-    const wrapper =
-        quoted.audioStickerMessage?.message ||
-        quoted.audioStickerMessage ||
-        quoted
-
-    const contenido = unwrapMessage(wrapper)
-    const sticker = contenido.stickerMessage || quoted.stickerMessage
-
-    console.log('[MENSAJE ORIGINAL]', Object.keys(msg.message || {}))
-
-console.log(
-    '[MENSAJE CITADO]',
-    Object.keys(context.quotedMessage || {})
-)
-
-console.log(
-    '[STICKER]',
-    Boolean(quoted.stickerMessage)
-)
-
-console.log(
-    '[AUDIO]',
-    Boolean(quoted.stickerMessage?.audioMessage)
-)
-
-    return sticker || null
+    return quoted.stickerMessage || null
 }
 
+// ─── CREAR EXIF ───
 function crearExif(autor) {
     const json = Buffer.from(JSON.stringify({
         'sticker-pack-id': `vip-${crypto.randomUUID()}`,
@@ -89,12 +68,9 @@ function crearExif(autor) {
     ])
 }
 
-async function descargar(sticker) {
-    const stream = await downloadContentFromMessage(
-        sticker,
-        'sticker'
-    )
-
+// ─── DESCARGAR MULTIMEDIA ───
+async function descargar(media, tipo) {
+    const stream = await downloadContentFromMessage(media, tipo)
     const chunks = []
 
     for await (const chunk of stream) {
@@ -104,6 +80,7 @@ async function descargar(sticker) {
     return Buffer.concat(chunks)
 }
 
+// ─── COMANDO WM ───
 const handler = async (sock, msg, {
     chat,
     userName,
@@ -121,27 +98,28 @@ const handler = async (sock, msg, {
             }, { quoted: msg })
         }
 
-        // Detectar stickers con audio
-        const esStickerConAudio =
-            sticker.isLottie === true ||
-            sticker.isAnimated === true ||
-            sticker.mimetype?.includes('audio')
-
-        if (esStickerConAudio) {
-            return await sock.sendMessage(chat, {
-                text: '*𝘌𝘴𝘵𝘦 𝘴𝘵𝘪𝘤𝘬𝘦𝘳 𝘶𝘵𝘪𝘭𝘪𝘻𝘢 𝘶𝘯 𝘧𝘰𝘳𝘮𝘢𝘵𝘰 𝘦𝘴𝘱𝘦𝘤𝘪𝘢𝘭. 𝘕𝘰 𝘴𝘦 𝘱𝘶𝘦𝘥𝘦 𝘤𝘰𝘯𝘷𝘦𝘳𝘵𝘪𝘳 𝘥𝘪𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦 𝘤𝘰𝘯 .𝘸𝘮.*'
-            }, { quoted: msg })
-        }
-
         const autor = args?.length
             ? args.join(' ').trim()
             : userName || msg.pushName || 'Usuario'
 
+        if (!autor) return
+
         await sock.sendMessage(chat, {
-            react: { text: '⏳', key: msg.key }
+            react: { text: '🔥', key: msg.key }
         })
 
-        const buffer = await descargar(sticker)
+        // Descargar imagen WebP
+        const buffer = await descargar(sticker, 'sticker')
+
+        // Descargar audio si existe
+        let audioBuffer = null
+
+        if (sticker.audioMessage) {
+            audioBuffer = await descargar(
+                sticker.audioMessage,
+                'audio'
+            )
+        }
 
         const id = crypto.randomUUID()
 
@@ -150,6 +128,7 @@ const handler = async (sock, msg, {
 
         await fs.promises.writeFile(input, buffer)
 
+        // Modificar autor
         const img = new webp.Image()
         await img.load(input)
 
@@ -159,9 +138,20 @@ const handler = async (sock, msg, {
 
         const resultado = await fs.promises.readFile(output)
 
-        await sock.sendMessage(chat, {
+        // Enviar conservando el sonido cuando exista
+        const contenido = {
             sticker: resultado
-        }, { quoted: msg })
+        }
+
+        if (audioBuffer) {
+            contenido.sound = audioBuffer
+        }
+
+        await sock.sendMessage(
+            chat,
+            contenido,
+            { quoted: msg }
+        )
 
         await sock.sendMessage(chat, {
             react: { text: '✅', key: msg.key }
