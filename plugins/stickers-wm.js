@@ -34,7 +34,8 @@ function obtenerSticker(msg) {
     const context =
         message.extendedTextMessage?.contextInfo ||
         message.imageMessage?.contextInfo ||
-        message.videoMessage?.contextInfo
+        message.videoMessage?.contextInfo ||
+        message.documentMessage?.contextInfo
 
     if (!context?.quotedMessage) return null
 
@@ -88,8 +89,11 @@ const handler = async (sock, msg, {
 }) => {
     let input
     let output
+    let audioFile
 
     try {
+        chat = chat || msg.key.remoteJid
+
         const sticker = obtenerSticker(msg)
 
         if (!sticker) {
@@ -102,33 +106,46 @@ const handler = async (sock, msg, {
             ? args.join(' ').trim()
             : userName || msg.pushName || 'Usuario'
 
-        if (!autor) return
+        const id = crypto.randomUUID()
 
         await sock.sendMessage(chat, {
-            react: { text: '🔥', key: msg.key }
+            react: {
+                text: '🔥',
+                key: msg.key
+            }
         })
 
-        // Descargar imagen WebP
+        // Descargar WebP
         const buffer = await descargar(sticker, 'sticker')
 
-        // Descargar audio si existe
-        let audioBuffer = null
-
+        // Descargar audio si el sticker tiene sonido
         if (sticker.audioMessage) {
-            audioBuffer = await descargar(
+            const audioBuffer = await descargar(
                 sticker.audioMessage,
                 'audio'
             )
-        }
 
-        const id = crypto.randomUUID()
+            if (!audioBuffer.length) {
+                throw new Error('El audio está vacío.')
+            }
+
+            audioFile = path.join(
+                os.tmpdir(),
+                `vip-audio-${id}.ogg`
+            )
+
+            await fs.promises.writeFile(
+                audioFile,
+                audioBuffer
+            )
+        }
 
         input = path.join(os.tmpdir(), `vip-in-${id}.webp`)
         output = path.join(os.tmpdir(), `vip-out-${id}.webp`)
 
         await fs.promises.writeFile(input, buffer)
 
-        // Modificar autor
+        // Cambiar únicamente el autor EXIF
         const img = new webp.Image()
         await img.load(input)
 
@@ -138,13 +155,15 @@ const handler = async (sock, msg, {
 
         const resultado = await fs.promises.readFile(output)
 
-        // Enviar conservando el sonido cuando exista
+        // Enviar sticker con su sonido original
         const contenido = {
             sticker: resultado
         }
 
-        if (audioBuffer) {
-            contenido.sound = audioBuffer
+        if (audioFile) {
+            contenido.sound = {
+                url: audioFile
+            }
         }
 
         await sock.sendMessage(
@@ -154,7 +173,10 @@ const handler = async (sock, msg, {
         )
 
         await sock.sendMessage(chat, {
-            react: { text: '✅', key: msg.key }
+            react: {
+                text: '✅',
+                key: msg.key
+            }
         })
 
     } catch (error) {
@@ -165,7 +187,7 @@ const handler = async (sock, msg, {
         }, { quoted: msg })
 
     } finally {
-        for (const file of [input, output]) {
+        for (const file of [input, output, audioFile]) {
             if (file) {
                 try {
                     await fs.promises.unlink(file)
