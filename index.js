@@ -490,6 +490,18 @@ await globalThis.processAfkMessage?.(sock, msg, {
     isAfkCommand: afkCommand
 })
 
+const contenido = msg.message || {}
+
+if (contenido.audioStickerMessage || contenido.stickerMessage) {
+    const sticker =
+        contenido.audioStickerMessage?.message?.stickerMessage ||
+        contenido.stickerMessage
+
+    console.log('[STICKER RECIBIDO]', Object.keys(contenido))
+    console.log('[CAMPOS STICKER]', Object.keys(sticker || {}))
+    console.log('[TIENE AUDIO]', Boolean(sticker?.audioMessage))
+}
+
 // ─── SOLO COMANDOS ───
 if (!text.startsWith(PREFIX)) continue
 
