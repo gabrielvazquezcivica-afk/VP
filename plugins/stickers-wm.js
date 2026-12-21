@@ -26,16 +26,19 @@ function unwrapMessage(message) {
 }
 
 function obtenerSticker(msg) {
-    const message = unwrapMessage(msg.message)
-
     const context =
-        message.extendedTextMessage?.contextInfo ||
-        message.imageMessage?.contextInfo ||
-        message.videoMessage?.contextInfo
+        msg.message?.extendedTextMessage?.contextInfo ||
+        msg.message?.imageMessage?.contextInfo ||
+        msg.message?.videoMessage?.contextInfo
 
     if (!context?.quotedMessage) return null
 
     const quoted = unwrapMessage(context.quotedMessage)
+
+    console.log(
+        '[STICKER INFO]',
+        JSON.stringify(quoted.stickerMessage, null, 2)
+    )
 
     return quoted.stickerMessage || null
 }
