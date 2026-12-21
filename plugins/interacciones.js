@@ -427,7 +427,9 @@ handler.command = [
     'interacciones'
 ]
 
-handler.help = ['interacciones']
+handler.help = [
+    ...Object.keys(INTERACCIONES)
+]
 handler.tags = ['anime']
 handler.menu = true
 
