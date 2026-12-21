@@ -11,32 +11,27 @@ function unwrapMessage(message) {
     let msg = message
 
     while (msg) {
-        if (
-            msg.ephemeralMessage ||
-            msg.viewOnceMessage ||
-            msg.viewOnceMessageV2 ||
-            msg.viewOnceMessageV2Extension ||
-            msg.documentWithCaptionMessage
-        ) {
-            msg =
-                msg.ephemeralMessage?.message ||
-                msg.viewOnceMessage?.message ||
-                msg.viewOnceMessageV2?.message ||
-                msg.viewOnceMessageV2Extension?.message ||
-                msg.documentWithCaptionMessage?.message
-        } else {
-            break
-        }
+        const next =
+            msg.ephemeralMessage?.message ||
+            msg.viewOnceMessage?.message ||
+            msg.viewOnceMessageV2?.message ||
+            msg.viewOnceMessageV2Extension?.message ||
+            msg.documentWithCaptionMessage?.message
+
+        if (!next) break
+        msg = next
     }
 
     return msg || {}
 }
 
 function obtenerSticker(msg) {
+    const message = unwrapMessage(msg.message)
+
     const context =
-        msg.message?.extendedTextMessage?.contextInfo ||
-        msg.message?.imageMessage?.contextInfo ||
-        msg.message?.videoMessage?.contextInfo
+        message.extendedTextMessage?.contextInfo ||
+        message.imageMessage?.contextInfo ||
+        message.videoMessage?.contextInfo
 
     if (!context?.quotedMessage) return null
 
@@ -70,7 +65,11 @@ function crearExif(autor) {
 }
 
 async function descargar(sticker) {
-    const stream = await downloadContentFromMessage(sticker, 'sticker')
+    const stream = await downloadContentFromMessage(
+        sticker,
+        'sticker'
+    )
+
     const chunks = []
 
     for await (const chunk of stream) {
@@ -97,21 +96,30 @@ const handler = async (sock, msg, {
             }, { quoted: msg })
         }
 
-        // Si escriben texto, utiliza ese texto.
-        // Si no escriben nada, utiliza el nombre de WhatsApp.
+        // Detectar stickers con audio
+        const esStickerConAudio =
+            sticker.isLottie === true ||
+            sticker.isAnimated === true ||
+            sticker.mimetype?.includes('audio')
+
+        if (esStickerConAudio) {
+            return await sock.sendMessage(chat, {
+                text: '*𝘌𝘴𝘵𝘦 𝘴𝘵𝘪𝘤𝘬𝘦𝘳 𝘶𝘵𝘪𝘭𝘪𝘻𝘢 𝘶𝘯 𝘧𝘰𝘳𝘮𝘢𝘵𝘰 𝘦𝘴𝘱𝘦𝘤𝘪𝘢𝘭. 𝘕𝘰 𝘴𝘦 𝘱𝘶𝘦𝘥𝘦 𝘤𝘰𝘯𝘷𝘦𝘳𝘵𝘪𝘳 𝘥𝘪𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦 𝘤𝘰𝘯 .𝘸𝘮.*'
+            }, { quoted: msg })
+        }
+
         const autor = args?.length
             ? args.join(' ').trim()
             : userName || msg.pushName || 'Usuario'
 
-        if (!autor) return
-
         await sock.sendMessage(chat, {
-            react: { text: '🔥', key: msg.key }
+            react: { text: '⏳', key: msg.key }
         })
 
         const buffer = await descargar(sticker)
 
         const id = crypto.randomUUID()
+
         input = path.join(os.tmpdir(), `vip-in-${id}.webp`)
         output = path.join(os.tmpdir(), `vip-out-${id}.webp`)
 
@@ -143,9 +151,9 @@ const handler = async (sock, msg, {
 
     } finally {
         for (const file of [input, output]) {
-            if (file && fs.existsSync(file)) {
+            if (file) {
                 try {
-                    fs.unlinkSync(file)
+                    await fs.promises.unlink(file)
                 } catch {}
             }
         }
