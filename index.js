@@ -685,6 +685,11 @@ function registerSocket(sock, botInfo = {}) {
         await handleMessages(sock, update, botInfo)
     })
 
+// WELCOME-BYE
+sock.ev.on('group-participants.update', async update => {
+    await globalThis.processWelcome?.(sock, update)
+})
+
     sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
         const botId = getBotId(sock, botInfo)
 
