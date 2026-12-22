@@ -27,7 +27,7 @@ function unwrapMessage(message) {
     return msg || {}
 }
 
-// ─── OBTENER STICKER CITADO ───
+// ─── OBTENER STICKER Y AUDIO ───
 function obtenerSticker(msg) {
     const message = unwrapMessage(msg.message)
 
@@ -41,7 +41,24 @@ function obtenerSticker(msg) {
 
     const quoted = unwrapMessage(context.quotedMessage)
 
-    return quoted.stickerMessage || null
+    const sticker = quoted.stickerMessage
+
+    if (!sticker) return null
+
+    const audio =
+        sticker.audioMessage ||
+        quoted.audioMessage ||
+        quoted.audioStickerMessage?.audioMessage ||
+        null
+
+    console.log('[WM DETECCIÓN]', {
+        sticker: Boolean(sticker),
+        audio: Boolean(audio),
+        camposSticker: Object.keys(sticker),
+        camposAudio: audio ? Object.keys(audio) : []
+    })
+
+    return { sticker, audio }
 }
 
 // ─── CREAR EXIF ───
@@ -94,13 +111,15 @@ const handler = async (sock, msg, {
     try {
         chat = chat || msg.key.remoteJid
 
-        const sticker = obtenerSticker(msg)
+        const obtenido = obtenerSticker(msg)
 
-        if (!sticker) {
+        if (!obtenido) {
             return await sock.sendMessage(chat, {
                 text: '*𝘙𝘦𝘴𝘱𝘰𝘯𝘥𝘦 𝘢 𝘶𝘯 𝘴𝘵𝘪𝘤𝘬𝘦𝘳 𝘤𝘰𝘯 .𝘸𝘮.*'
             }, { quoted: msg })
         }
+
+        const { sticker, audio } = obtenido
 
         const autor = args?.length
             ? args.join(' ').trim()
@@ -115,23 +134,33 @@ const handler = async (sock, msg, {
             }
         })
 
-        // Descargar WebP
+        // Descargar sticker
         const buffer = await descargar(sticker, 'sticker')
 
-        // Descargar audio si el sticker tiene sonido
-        if (sticker.audioMessage) {
-            const audioBuffer = await descargar(
-                sticker.audioMessage,
-                'audio'
-            )
+        // Descargar audio si existe
+        if (audio) {
+            const audioBuffer = await descargar(audio, 'audio')
+
+            console.log('[WM AUDIO]', {
+                mimetype: audio.mimetype,
+                seconds: audio.seconds,
+                fileLength: audio.fileLength,
+                descargado: audioBuffer.length
+            })
 
             if (!audioBuffer.length) {
                 throw new Error('El audio está vacío.')
             }
 
+            const mime = audio.mimetype || ''
+
+            const extension = mime.includes('mp4')
+                ? 'm4a'
+                : 'ogg'
+
             audioFile = path.join(
                 os.tmpdir(),
-                `vip-audio-${id}.ogg`
+                `vip-audio-${id}.${extension}`
             )
 
             await fs.promises.writeFile(
@@ -145,7 +174,7 @@ const handler = async (sock, msg, {
 
         await fs.promises.writeFile(input, buffer)
 
-        // Cambiar únicamente el autor EXIF
+        // Modificar autor
         const img = new webp.Image()
         await img.load(input)
 
@@ -155,7 +184,7 @@ const handler = async (sock, msg, {
 
         const resultado = await fs.promises.readFile(output)
 
-        // Enviar sticker con su sonido original
+        // Preparar envío
         const contenido = {
             sticker: resultado
         }
@@ -166,11 +195,9 @@ const handler = async (sock, msg, {
             }
         }
 
-        await sock.sendMessage(
-            chat,
-            contenido,
-            { quoted: msg }
-        )
+        await sock.sendMessage(chat, contenido, {
+            quoted: msg
+        })
 
         await sock.sendMessage(chat, {
             react: {
