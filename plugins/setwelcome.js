@@ -71,27 +71,15 @@ function getMedia(message) {
 
     if (content.imageMessage) {
         return {
-            key: 'visual',
             type: 'image',
             message: content.imageMessage
         }
     }
 
     if (content.videoMessage) {
-        const video = content.videoMessage
-
         return {
-            key: 'visual',
-            type: video.gifPlayback ? 'gif' : 'video',
-            message: video
-        }
-    }
-
-    if (content.audioMessage) {
-        return {
-            key: 'audio',
-            type: 'audio',
-            message: content.audioMessage
+            type: content.videoMessage.gifPlayback ? 'gif' : 'video',
+            message: content.videoMessage
         }
     }
 
@@ -104,18 +92,17 @@ function getCaption(message) {
     return (
         content.imageMessage?.caption ||
         content.videoMessage?.caption ||
-        content.documentMessage?.caption ||
         ''
     )
 }
 
 function getQuoted(msg, chat, sender) {
     const content = unwrapMessage(msg.message)
+
     const context =
         content.extendedTextMessage?.contextInfo ||
         content.imageMessage?.contextInfo ||
-        content.videoMessage?.contextInfo ||
-        content.audioMessage?.contextInfo
+        content.videoMessage?.contextInfo
 
     if (!context?.quotedMessage) return null
 
@@ -130,27 +117,11 @@ function getQuoted(msg, chat, sender) {
     }
 }
 
-function getCommandText(rawText, prefix = '.', command = 'setwelcome') {
-    const text = String(rawText || '').trim()
-
+function getCommandText(rawText, prefix, command) {
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const regex = new RegExp(`^${escaped}${command}(?:\\s+|$)`, 'i')
 
-    return text.replace(regex, '').trim()
-}
-
-function getCurrentMedia(msg) {
-    const content = unwrapMessage(msg.message)
-
-    return {
-        key: {
-            remoteJid: msg.key.remoteJid,
-            id: msg.key.id,
-            participant: msg.key.participant,
-            fromMe: msg.key.fromMe
-        },
-        message: content
-    }
+    return String(rawText || '').replace(regex, '').trim()
 }
 
 const handler = async (sock, msg, {
@@ -179,25 +150,27 @@ const handler = async (sock, msg, {
         enabled: true,
         welcome: '',
         bye: '',
-        welcomeMedia: { visual: null, audio: null },
-        byeMedia: { visual: null, audio: null }
+        welcomeMedia: null,
+        byeMedia: null
     }
 
     const config = db[chat]
 
-    config.welcomeMedia ??= { visual: null, audio: null }
-
     const quoted = getQuoted(msg, chat, sender)
-    const current = getCurrentMedia(msg)
+    const current = {
+        key: msg.key,
+        message: unwrapMessage(msg.message)
+    }
 
     const media = getMedia(quoted?.message || current.message)
 
     const extraText = getCommandText(
-        rawText || '',
+        rawText,
         prefix,
         command || 'setwelcome'
     )
 
+    // CONFIGURAR MULTIMEDIA
     if (media) {
         const target = quoted || current
 
@@ -217,70 +190,64 @@ const handler = async (sock, msg, {
             console.error('Error descargando multimedia:', error)
 
             return sock.sendMessage(chat, {
-                text: 'No pude descargar ese archivo multimedia. Inténtalo de nuevo.'
+                text: 'No pude descargar ese archivo multimedia.'
             }, { quoted: msg })
         }
 
         const mimetype = media.message.mimetype || (
-            media.type === 'image'
-                ? 'image/jpeg'
-                : media.type === 'audio'
-                    ? 'audio/mpeg'
-                    : 'video/mp4'
+            media.type === 'image' ? 'image/jpeg' : 'video/mp4'
         )
 
         const extension = media.type === 'image'
             ? (mimetype.includes('png') ? 'png' : 'jpg')
-            : media.type === 'audio'
-                ? (mimetype.includes('ogg') ? 'ogg' : 'mp3')
-                : 'mp4'
+            : 'mp4'
 
-        const filename = `${cleanJid(chat).replace(/[^a-zA-Z0-9]/g, '_')}-${media.key}.${extension}`
+        const filename =
+            `${cleanJid(chat).replace(/[^a-zA-Z0-9]/g, '_')}-welcome.${extension}`
+
         const filepath = path.join(MEDIA_DIR, filename)
 
-        const oldMedia = config.welcomeMedia[media.key]
+        const oldMedia = config.welcomeMedia
 
         fs.writeFileSync(filepath, buffer)
 
-        config.welcomeMedia[media.key] = {
+        config.welcomeMedia = {
             path: filepath,
             type: media.type,
             mimetype,
             caption: getCaption(target.message)
         }
 
-        // Solo reemplaza el archivo del mismo espacio multimedia.
-        // El audio y el contenido visual se conservan por separado.
-        if (oldMedia?.path && oldMedia.path !== filepath && fs.existsSync(oldMedia.path)) {
+        if (
+            oldMedia?.path &&
+            oldMedia.path !== filepath &&
+            fs.existsSync(oldMedia.path)
+        ) {
             try {
                 fs.unlinkSync(oldMedia.path)
             } catch {}
         }
 
-        if (extraText) config.welcome = extraText
-
         writeDB(db)
 
         return sock.sendMessage(chat, {
-            text:
-                `✓ Configuración de bienvenida actualizada.\n\n` +
-                `Archivo: ${media.type === 'gif' ? 'GIF' : media.type === 'image' ? 'Imagen' : media.type === 'video' ? 'Video' : 'Audio'}\n` +
-                `El otro tipo de multimedia y el texto se conservarán.`
+            text: `✓ Multimedia de bienvenida actualizada.\n\nTipo: ${media.type.toUpperCase()}\nEl texto de bienvenida se conservó.`
         }, { quoted: msg })
     }
 
+    // CONFIGURAR TEXTO
     if (extraText) {
         config.welcome = extraText
         writeDB(db)
 
         return sock.sendMessage(chat, {
-            text: '✓ El texto de bienvenida fue actualizado. Los archivos multimedia se conservaron.'
+            text: '✓ Texto de bienvenida actualizado. La multimedia se conservó.'
         }, { quoted: msg })
     }
 
     return sock.sendMessage(chat, {
         text:
-            'Responde a una imagen, GIF, video o audio con .setwelcome para configurarlo.\n\n' +
+            'Responde a una imagen, GIF o video con .setwelcome para configurarlo.\n\n' +
             'También puedes escribir:\n.setwelcome Tu texto de bienvenida'
     }, { quoted: msg })
 }
