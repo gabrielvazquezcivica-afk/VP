@@ -1,200 +1,288 @@
-import fs from 'node:fs'
-import path from 'node:path'
+import fs from 'fs'
+import path from 'path'
+import pino from 'pino'
 import { downloadMediaMessage } from '@whiskeysockets/baileys'
 
 const DB_FILE = './database/welcome.json'
 const MEDIA_DIR = './database/welcome-media'
 
-function cargarDB() {
+function ensureDB() {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true })
+
+    if (!fs.existsSync(DB_FILE)) {
+        fs.writeFileSync(DB_FILE, '{}')
+    }
+}
+
+function readDB() {
+    ensureDB()
+
     try {
-        fs.mkdirSync('./database', { recursive: true })
-        if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, '{}')
         return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
     } catch {
         return {}
     }
 }
 
-function guardarDB(db) {
-    fs.mkdirSync('./database', { recursive: true })
+function writeDB(db) {
     fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
 }
 
-function limpiarJid(jid = '') {
-    return String(jid).replace(/:\d+@/, '@').trim()
+function cleanJid(jid = '') {
+    return jid.split(':')[0]
 }
 
-function esAdmin(metadata, sender) {
-    const participante = metadata.participants?.find(p =>
-        [p.id, p.jid, p.lid, p.phoneNumber]
-            .filter(Boolean)
-            .map(limpiarJid)
-            .includes(limpiarJid(sender))
-    )
+async function isAdmin(sock, jid, sender) {
+    try {
+        const metadata = await sock.groupMetadata(jid)
 
-    return ['admin', 'superadmin'].includes(participante?.admin)
+        const participant = metadata.participants.find(
+            p => cleanJid(p.id) === cleanJid(sender)
+        )
+
+        return !!participant?.admin
+    } catch {
+        return false
+    }
 }
 
-function obtenerMedia(msg) {
-    const message = msg.message || {}
-    const tipos = ['imageMessage', 'videoMessage', 'audioMessage']
+function unwrapMessage(message) {
+    let current = message
 
-    for (const tipo of tipos) {
-        if (message[tipo]) {
-            return { message: msg, media: message[tipo] }
+    while (current) {
+        if (current.ephemeralMessage?.message) {
+            current = current.ephemeralMessage.message
+        } else if (current.viewOnceMessage?.message) {
+            current = current.viewOnceMessage.message
+        } else if (current.viewOnceMessageV2?.message) {
+            current = current.viewOnceMessageV2.message
+        } else if (current.documentWithCaptionMessage?.message) {
+            current = current.documentWithCaptionMessage.message
+        } else {
+            break
         }
     }
 
-    const context = message.extendedTextMessage?.contextInfo
+    return current || {}
+}
+
+function getMedia(message) {
+    const content = unwrapMessage(message)
+
+    if (content.imageMessage) {
+        return {
+            key: 'visual',
+            type: 'image',
+            message: content.imageMessage
+        }
+    }
+
+    if (content.videoMessage) {
+        const video = content.videoMessage
+
+        return {
+            key: 'visual',
+            type: video.gifPlayback ? 'gif' : 'video',
+            message: video
+        }
+    }
+
+    if (content.audioMessage) {
+        return {
+            key: 'audio',
+            type: 'audio',
+            message: content.audioMessage
+        }
+    }
+
+    return null
+}
+
+function getCaption(message) {
+    const content = unwrapMessage(message)
+
+    return (
+        content.imageMessage?.caption ||
+        content.videoMessage?.caption ||
+        content.documentMessage?.caption ||
+        ''
+    )
+}
+
+function getQuoted(msg, chat, sender) {
+    const content = unwrapMessage(msg.message)
+    const context =
+        content.extendedTextMessage?.contextInfo ||
+        content.imageMessage?.contextInfo ||
+        content.videoMessage?.contextInfo ||
+        content.audioMessage?.contextInfo
+
     if (!context?.quotedMessage) return null
 
-    const quoted = context.quotedMessage
-
-    for (const tipo of tipos) {
-        if (quoted[tipo]) {
-            return {
-                message: {
-                    key: {
-                        remoteJid: msg.key.remoteJid,
-                        id: context.stanzaId,
-                        participant: context.participant,
-                        fromMe: false
-                    },
-                    message: quoted
-                },
-                media: quoted[tipo]
-            }
-        }
+    return {
+        key: {
+            remoteJid: chat,
+            id: context.stanzaId,
+            participant: context.participant || sender,
+            fromMe: false
+        },
+        message: context.quotedMessage
     }
-
-    return null
 }
 
-function tipoMedia(mimetype) {
-    if (mimetype?.startsWith('image/')) return 'image'
-    if (mimetype?.startsWith('video/')) return 'video'
-    if (mimetype?.startsWith('audio/')) return 'audio'
-    return null
+function getCommandText(rawText, prefix = '.', command = 'setwelcome') {
+    const text = String(rawText || '').trim()
+
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const regex = new RegExp(`^${escaped}${command}(?:\\s+|$)`, 'i')
+
+    return text.replace(regex, '').trim()
 }
 
-function extensionMedia(mimetype) {
-    const extensiones = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif',
-        'video/mp4': 'mp4',
-        'audio/mpeg': 'mp3',
-        'audio/ogg': 'ogg',
-        'audio/opus': 'ogg',
-        'audio/mp4': 'm4a',
-        'audio/wav': 'wav'
-    }
+function getCurrentMedia(msg) {
+    const content = unwrapMessage(msg.message)
 
-    return extensiones[mimetype] || null
+    return {
+        key: {
+            remoteJid: msg.key.remoteJid,
+            id: msg.key.id,
+            participant: msg.key.participant,
+            fromMe: msg.key.fromMe
+        },
+        message: content
+    }
 }
 
-const handler = async (sock, msg, { chat, sender } = {}) => {
-    chat = chat || msg.key.remoteJid
-    sender = sender || msg.key.participant || msg.key.remoteJid
-
-    const enviar = text =>
-        sock.sendMessage(chat, { text }, { quoted: msg })
-
-    if (!chat?.endsWith('@g.us')) {
-        return enviar('*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*')
+const handler = async (sock, msg, {
+    chat,
+    sender,
+    isGroup,
+    rawText,
+    prefix = '.',
+    command
+}) => {
+    if (!isGroup) {
+        return sock.sendMessage(chat, {
+            text: 'Este comando solamente funciona en grupos.'
+        }, { quoted: msg })
     }
 
-    let metadata
-
-    try {
-        metadata = await sock.groupMetadata(chat)
-    } catch {
-        return enviar('*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*')
+    if (!await isAdmin(sock, chat, sender)) {
+        return sock.sendMessage(chat, {
+            text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
+        }, { quoted: msg })
     }
 
-    if (!esAdmin(metadata, sender)) {
-        return enviar('*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*')
+    const db = readDB()
+
+    db[chat] ??= {
+        enabled: true,
+        welcome: '',
+        bye: '',
+        welcomeMedia: { visual: null, audio: null },
+        byeMedia: { visual: null, audio: null }
     }
 
-    const encontrado = obtenerMedia(msg)
-    const db = cargarDB()
-    const config = db[chat] || {}
+    const config = db[chat]
 
-    // Si hay archivo, se configura el archivo multimedia.
-    if (encontrado) {
-        const { message, media } = encontrado
-        const type = tipoMedia(media.mimetype)
-        const extension = extensionMedia(media.mimetype)
+    config.welcomeMedia ??= { visual: null, audio: null }
 
-        if (!type || !extension) {
-            return enviar('*𝘌𝘴𝘵𝘦 𝘧𝘰𝘳𝘮𝘢𝘵𝘰 𝘥𝘦 𝘢𝘳𝘤𝘩𝘪𝘷𝘰 𝘯𝘰 𝘦𝘴 𝘷𝘢́𝘭𝘪𝘥𝘰.*')
-        }
+    const quoted = getQuoted(msg, chat, sender)
+    const current = getCurrentMedia(msg)
+
+    const media = getMedia(quoted?.message || current.message)
+
+    const extraText = getCommandText(
+        rawText || '',
+        prefix,
+        command || 'setwelcome'
+    )
+
+    if (media) {
+        const target = quoted || current
+
+        let buffer
 
         try {
-            const buffer = await downloadMediaMessage(
-                message,
+            buffer = await downloadMediaMessage(
+                target,
                 'buffer',
                 {},
-                { logger: console }
+                {
+                    logger: pino({ level: 'silent' }),
+                    reuploadRequest: sock.updateMediaMessage
+                }
             )
-
-            fs.mkdirSync(MEDIA_DIR, { recursive: true })
-
-            const file = `welcome-${chat.replace(/[^a-zA-Z0-9]/g, '_')}.${extension}`
-            const filePath = path.join(MEDIA_DIR, file)
-
-            fs.writeFileSync(filePath, buffer)
-
-            config.welcomeMedia = {
-                path: filePath,
-                type,
-                mimetype: media.mimetype,
-                gif: media.mimetype.includes('gif')
-            }
-
-            db[chat] = config
-            guardarDB(db)
-
-            return enviar('*𝘌𝘭 𝘢𝘳𝘤𝘩𝘪𝘷𝘰 𝘥𝘦 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢 𝘴𝘦 𝘨𝘶𝘢𝘳𝘥𝘰́ 𝘤𝘰𝘳𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦.*')
         } catch (error) {
-            console.error('[SETWELCOME] Error:', error)
-            return enviar('*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘨𝘶𝘢𝘳𝘥𝘢𝘳 𝘦𝘭 𝘢𝘳𝘤𝘩𝘪𝘷𝘰.*')
+            console.error('Error descargando multimedia:', error)
+
+            return sock.sendMessage(chat, {
+                text: 'No pude descargar ese archivo multimedia. Inténtalo de nuevo.'
+            }, { quoted: msg })
         }
-    }
 
-    // Si no hay archivo, guardar el texto personalizado.
-    const rawText = msg.message?.conversation ||
-        msg.message?.extendedTextMessage?.text || ''
-
-    const texto = rawText.replace(/^\s*\.setwelcome\b/i, '').trim()
-
-    if (!texto) {
-        return enviar(
-            `*𝑺𝑬𝑻𝑾𝑬𝑳𝑪𝑶𝑴𝑬*
-
-Puedes configurarlo de estas formas:
-
-> .setwelcome Tu texto personalizado
-
-O responde a una imagen, GIF, audio o video con:
-
-> .setwelcome
-
-Variables:
-@user
-@group
-@desc`
+        const mimetype = media.message.mimetype || (
+            media.type === 'image'
+                ? 'image/jpeg'
+                : media.type === 'audio'
+                    ? 'audio/mpeg'
+                    : 'video/mp4'
         )
+
+        const extension = media.type === 'image'
+            ? (mimetype.includes('png') ? 'png' : 'jpg')
+            : media.type === 'audio'
+                ? (mimetype.includes('ogg') ? 'ogg' : 'mp3')
+                : 'mp4'
+
+        const filename = `${cleanJid(chat).replace(/[^a-zA-Z0-9]/g, '_')}-${media.key}.${extension}`
+        const filepath = path.join(MEDIA_DIR, filename)
+
+        const oldMedia = config.welcomeMedia[media.key]
+
+        fs.writeFileSync(filepath, buffer)
+
+        config.welcomeMedia[media.key] = {
+            path: filepath,
+            type: media.type,
+            mimetype,
+            caption: getCaption(target.message)
+        }
+
+        // Solo reemplaza el archivo del mismo espacio multimedia.
+        // El audio y el contenido visual se conservan por separado.
+        if (oldMedia?.path && oldMedia.path !== filepath && fs.existsSync(oldMedia.path)) {
+            try {
+                fs.unlinkSync(oldMedia.path)
+            } catch {}
+        }
+
+        if (extraText) config.welcome = extraText
+
+        writeDB(db)
+
+        return sock.sendMessage(chat, {
+            text:
+                `✓ Configuración de bienvenida actualizada.\n\n` +
+                `Archivo: ${media.type === 'gif' ? 'GIF' : media.type === 'image' ? 'Imagen' : media.type === 'video' ? 'Video' : 'Audio'}\n` +
+                `El otro tipo de multimedia y el texto se conservarán.`
+        }, { quoted: msg })
     }
 
-    config.welcome = texto
-    config.welcomeMedia = null
+    if (extraText) {
+        config.welcome = extraText
+        writeDB(db)
 
-    db[chat] = config
-    guardarDB(db)
+        return sock.sendMessage(chat, {
+            text: '✓ El texto de bienvenida fue actualizado. Los archivos multimedia se conservaron.'
+        }, { quoted: msg })
+    }
 
-    return enviar('*𝘌𝘭 𝘵𝘦𝘹𝘵𝘰 𝘥𝘦 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢 𝘴𝘦 𝘢𝘤𝘵𝘶𝘢𝘭𝘪𝘻𝘰́ 𝘤𝘰𝘳𝘳𝘦𝘤𝘵𝘢𝘮𝘦𝘯𝘵𝘦.*')
+    return sock.sendMessage(chat, {
+        text:
+            'Responde a una imagen, GIF, video o audio con .setwelcome para configurarlo.\n\n' +
+            'También puedes escribir:\n.setwelcome Tu texto de bienvenida'
+    }, { quoted: msg })
 }
 
 handler.command = ['setwelcome']
