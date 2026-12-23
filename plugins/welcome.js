@@ -34,27 +34,27 @@ Has salido de:
 
 ♡ ¡Cuídate mucho! ♡`
 
-function ensureDB() {
+if (!fs.existsSync(DB_DIR)) {
     fs.mkdirSync(DB_DIR, { recursive: true })
-    fs.mkdirSync(MEDIA_DIR, { recursive: true })
+}
 
-    if (!fs.existsSync(DB_FILE)) {
-        fs.writeFileSync(DB_FILE, '{}')
-    }
+if (!fs.existsSync(MEDIA_DIR)) {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true })
 }
 
 function readDB() {
-    ensureDB()
-
     try {
+        if (!fs.existsSync(DB_FILE)) {
+            fs.writeFileSync(DB_FILE, '{}')
+        }
+
         return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
     } catch {
         return {}
     }
 }
 
-function writeDB(db) {
-    ensureDB()
+function saveDB(db) {
     fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
 }
 
@@ -70,25 +70,37 @@ function getConfig(jid) {
             byeMedia: null
         }
 
-        writeDB(db)
+        saveDB(db)
     }
 
-    const config = db[jid]
-
-    config.enabled ??= true
-    config.welcome ??= DEFAULT_WELCOME
-    config.bye ??= DEFAULT_BYE
-
-    return config
+    return db[jid]
 }
 
-function cleanJid(jid = '') {
-    return jid.split(':')[0]
+function cleanJid(value = '') {
+    if (typeof value === 'string') {
+        return value.split(':')[0]
+    }
+
+    if (!value || typeof value !== 'object') {
+        return ''
+    }
+
+    const candidate =
+        value.id ||
+        value.jid ||
+        value.phoneNumber ||
+        value.participant ||
+        value.lid ||
+        ''
+
+    if (typeof candidate !== 'string') {
+        return ''
+    }
+
+    return candidate.split(':')[0]
 }
 
-async function getPhoto(sock, jid) {
-    if (!jid) return null
-
+async function getProfilePicture(sock, jid) {
     try {
         return await sock.profilePictureUrl(jid, 'image')
     } catch {
@@ -96,92 +108,101 @@ async function getPhoto(sock, jid) {
     }
 }
 
-function replaceText(text, user, group, desc) {
-    return String(text || '')
-        .replace(/@user/g, `@${user.split('@')[0]}`)
-        .replace(/@group/g, group || 'Grupo')
-        .replace(/@desc/g, desc || 'Sin descripción')
-}
-
 async function sendEvent(sock, jid, user, config, type) {
-    const media = type === 'welcome'
-        ? config.welcomeMedia
-        : config.byeMedia
-
-    const template = type === 'welcome'
-        ? config.welcome
-        : config.bye
-
-    let metadata
-
     try {
-        metadata = await sock.groupMetadata(jid)
-    } catch {
-        metadata = null
-    }
+        const isWelcome = type === 'welcome'
 
-    const groupName = metadata?.subject || 'Grupo'
-    const description = metadata?.desc || 'Sin descripción'
+        const media = isWelcome
+            ? config.welcomeMedia
+            : config.byeMedia
 
-    const text = replaceText(template, user, groupName, description)
-    const mentions = [user]
+        let message = isWelcome
+            ? config.welcome
+            : config.bye
 
-    // MULTIMEDIA PERSONALIZADA
-    if (media?.path && fs.existsSync(media.path)) {
-        const buffer = fs.readFileSync(media.path)
-
-        if (media.type === 'image') {
-            return sock.sendMessage(jid, {
-                image: buffer,
-                caption: text,
-                mentions
-            })
+        if (!message) {
+            message = isWelcome ? DEFAULT_WELCOME : DEFAULT_BYE
         }
 
-        if (media.type === 'gif') {
-            return sock.sendMessage(jid, {
-                video: buffer,
-                gifPlayback: true,
-                caption: text,
-                mentions
-            })
+        const metadata = await sock.groupMetadata(jid).catch(() => null)
+        const groupName = metadata?.subject || 'este grupo'
+        const description = metadata?.desc || ''
+
+        message = message
+            .replace(/@user/g, `@${user.split('@')[0]}`)
+            .replace(/@group/g, groupName)
+            .replace(/@desc/g, description)
+
+        const mentions = [user]
+
+        // Multimedia personalizada
+        if (media?.path && fs.existsSync(media.path)) {
+            const buffer = fs.readFileSync(media.path)
+
+            if (media.type === 'image') {
+                await sock.sendMessage(jid, {
+                    image: buffer,
+                    caption: message,
+                    mentions
+                })
+                return
+            }
+
+            if (media.type === 'video') {
+                await sock.sendMessage(jid, {
+                    video: buffer,
+                    caption: message,
+                    gifPlayback: Boolean(media.gifPlayback),
+                    mentions
+                })
+                return
+            }
         }
 
-        if (media.type === 'video') {
-            return sock.sendMessage(jid, {
-                video: buffer,
-                caption: text,
+        // Imagen de perfil del usuario
+        let imageUrl = await getProfilePicture(sock, user)
+
+        // Si no tiene, intentar foto del grupo
+        if (!imageUrl) {
+            imageUrl = await getProfilePicture(sock, jid)
+        }
+
+        // Si tampoco hay, intentar foto del bot
+        if (!imageUrl) {
+            const botJid = sock.user?.id?.split(':')[0]
+            if (botJid) {
+                imageUrl = await getProfilePicture(sock, botJid)
+            }
+        }
+
+        // Enviar imagen automática
+        if (imageUrl) {
+            await sock.sendMessage(jid, {
+                image: { url: imageUrl },
+                caption: message,
                 mentions
             })
+            return
         }
-    }
 
-    // FOTO AUTOMÁTICA SI NO HAY MULTIMEDIA PERSONALIZADA
-    const photo =
-        await getPhoto(sock, user) ||
-        await getPhoto(sock, jid) ||
-        await getPhoto(sock, sock.user?.id)
-
-    if (photo) {
-        return sock.sendMessage(jid, {
-            image: { url: photo },
-            caption: text,
+        // Si no hay ninguna foto, enviar solo texto
+        await sock.sendMessage(jid, {
+            text: message,
             mentions
         })
-    }
 
-    return sock.sendMessage(jid, {
-        text,
-        mentions
-    })
+    } catch (error) {
+        console.error('Error enviando welcome/bye:', error)
+    }
 }
 
-// EVENTO DE BIENVENIDA Y DESPEDIDA
 globalThis.processWelcome = async (sock, update) => {
     try {
-        const jid = update.id
+        const jid = update?.id
 
-        if (!jid || !jid.endsWith('@g.us')) return
+        if (typeof jid !== 'string' || !jid.endsWith('@g.us')) {
+            return
+        }
 
         const config = getConfig(jid)
 
@@ -198,70 +219,77 @@ globalThis.processWelcome = async (sock, update) => {
         }
 
         for (const participant of update.participants || []) {
-            await sendEvent(
-                sock,
-                jid,
-                cleanJid(participant),
-                config,
-                type
-            )
+            const user = cleanJid(participant)
+
+            if (!user) continue
+
+            await sendEvent(sock, jid, user, config, type)
         }
+
     } catch (error) {
         console.error('Error en welcome/bye:', error)
     }
 }
 
-async function isAdmin(sock, jid, sender) {
-    try {
-        const metadata = await sock.groupMetadata(jid)
-
-        const participant = metadata.participants.find(
-            p => cleanJid(p.id) === cleanJid(sender)
-        )
-
-        return !!participant?.admin
-    } catch {
-        return false
-    }
-}
-
 const handler = async (sock, msg, {
+    command,
     args,
     chat,
-    sender,
-    isGroup
+    isGroup,
+    isAdmin,
+    sender
 }) => {
     if (!isGroup) {
         return sock.sendMessage(chat, {
-            text: 'Este comando solamente funciona en grupos.'
+            text: 'Este comando solo funciona en grupos.'
         }, { quoted: msg })
     }
 
-    if (!await isAdmin(sock, chat, sender)) {
+    if (!isAdmin) {
         return sock.sendMessage(chat, {
             text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
         }, { quoted: msg })
     }
 
-    const option = String(args?.[0] || '').toLowerCase()
-    const config = getConfig(chat)
+    const option = args[0]?.toLowerCase()
+    const db = readDB()
 
-    if (option !== 'on' && option !== 'off') {
+    if (!db[chat]) {
+        db[chat] = {
+            enabled: true,
+            welcome: DEFAULT_WELCOME,
+            bye: DEFAULT_BYE,
+            welcomeMedia: null,
+            byeMedia: null
+        }
+    }
+
+    if (option === 'on') {
+        db[chat].enabled = true
+        saveDB(db)
+
         return sock.sendMessage(chat, {
-            text: 'Usa:\n.welcome on\n.welcome off'
+            text: '*「✓」Bienvenidas y despedidas activadas.*'
         }, { quoted: msg })
     }
 
-    config.enabled = option === 'on'
+    if (option === 'off') {
+        db[chat].enabled = false
+        saveDB(db)
 
-    const db = readDB()
-    db[chat] = config
-    writeDB(db)
+        return sock.sendMessage(chat, {
+            text: '*「✓」Bienvenidas y despedidas desactivadas.*'
+        }, { quoted: msg })
+    }
 
     return sock.sendMessage(chat, {
-        text: config.enabled
-            ? '✓ Bienvenidas y despedidas activadas.'
-            : '✗ Bienvenidas y despedidas desactivadas.'
+        text: `*CONFIGURACIÓN DE WELCOME*
+
+> .welcome on
+Activa las bienvenidas y despedidas.
+
+> .welcome off
+Desactiva las bienvenidas y despedidas.`
     }, { quoted: msg })
 }
 
