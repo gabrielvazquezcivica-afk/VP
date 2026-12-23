@@ -4,32 +4,34 @@ import path from 'node:path'
 const DB_DIR = './database'
 const DB_FILE = path.join(DB_DIR, 'welcome.json')
 
-const DEFAULT_WELCOME = `┏━━━━━━━━━━━━━━━┓
+const DEFAULT_WELCOME = `┏━━━━━━━━━━━━━━━━━━┓
        𝑾𝑬𝑳𝑪𝑶𝑴𝑬
-┗━━━━━━━━━━━━━━━┛
+┗━━━━━━━━━━━━━━━━━━┛
 
-୨୧ 𝑯𝒆𝒚, @user !
+୨୧ ¡Hola, @user!
 
-𝑩𝒊𝒆𝒏𝒗𝒆𝒏𝒊𝒅𝒐/𝒂 𝒂𝒍 𝒈𝒓𝒖𝒑𝒐
+Te damos la bienvenida a:
 「 @group 」
 
-✧ Esperamos que te sientas
-   cómodo/a y disfrutes tu estancia.
+✦ Esperamos que disfrutes tu estancia.
+✦ Respeta a los integrantes.
+✦ Diviértete y participa.
 
-♡ 𝑷𝒂𝒔𝒂𝒍𝒂 𝒃𝒊𝒆𝒏 ♡`
+♡ ¡Que tengas una bonita experiencia! ♡`
 
-const DEFAULT_BYE = `┏━━━━━━━━━━━━━━━┓
-        𝑮𝑶𝑶𝑫𝑩𝒀𝑬
-┗━━━━━━━━━━━━━━━┛
+const DEFAULT_BYE = `┏━━━━━━━━━━━━━━━━━━┓
+       𝑮𝑶𝑶𝑫𝑩𝒀𝑬
+┗━━━━━━━━━━━━━━━━━━┛
 
-୨୧ 𝑨𝒅𝒊𝒐́𝒔, @user !
+୨୧ ¡Hasta pronto, @user!
 
-𝑯𝒂𝒔 𝒔𝒂𝒍𝒊𝒅𝒐 𝒅𝒆𝒍 𝒈𝒓𝒖𝒑𝒐
+Has salido de:
 「 @group 」
 
-✧ ¡Gracias por tu estancia!
+✦ Gracias por formar parte del grupo.
+✦ Esperamos verte de nuevo.
 
-♡ 𝑯𝒂𝒔𝒕𝒂 𝒑𝒓𝒐𝒏𝒕𝒐 ♡`
+♡ ¡Cuídate mucho! ♡`
 
 function cargarDB() {
     try {
@@ -58,16 +60,17 @@ function obtenerConfig(groupId) {
         enabled: false,
         welcome: DEFAULT_WELCOME,
         bye: DEFAULT_BYE,
+        welcomeMedia: null,
+        byeMedia: null,
         ...(db[groupId] || {})
     }
 }
 
 function actualizarConfig(groupId, cambios) {
     const db = cargarDB()
-    const actual = obtenerConfig(groupId)
 
     db[groupId] = {
-        ...actual,
+        ...obtenerConfig(groupId),
         ...cambios
     }
 
@@ -75,84 +78,68 @@ function actualizarConfig(groupId, cambios) {
     return db[groupId]
 }
 
-function limpiarJid(jid = '') {
-    return String(jid).replace(/:\d+@/, '@').trim()
-}
-
-function esAdmin(metadata, sender) {
-    const senderId = limpiarJid(sender)
-
-    const participante = metadata.participants?.find(p => {
-        const ids = [
-            p.id,
-            p.jid,
-            p.lid,
-            p.phoneNumber
-        ].filter(Boolean).map(limpiarJid)
-
-        return ids.includes(senderId)
-    })
-
-    return (
-        participante?.admin === 'admin' ||
-        participante?.admin === 'superadmin'
-    )
-}
-
-const handler = async (sock, msg, { chat, command, rawText = '', sender } = {}) => {
+const handler = async (sock, msg, { chat, command, args = [] } = {}) => {
     chat = chat || msg.key.remoteJid
-    sender = sender || msg.key.participant || msg.key.remoteJid
-
-    const enviar = texto =>
-        sock.sendMessage(chat, { text: texto }, { quoted: msg })
 
     if (!chat?.endsWith('@g.us')) {
-        return enviar('*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*')
+        return sock.sendMessage(chat, {
+            text: '*𝘌𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰 𝘴𝘰𝘭𝘰 𝘧𝘶𝘯𝘤𝘪𝘰𝘯𝘢 𝘦𝘯 𝘨𝘳𝘶𝘱𝘰𝘴.*'
+        }, { quoted: msg })
     }
 
-    if (command !== 'welcome') return
-
-    const argumento = rawText
-        .replace(/^\s*\.welcome\b/i, '')
-        .trim()
-        .toLowerCase()
+    const argumento = String(args[0] || '').toLowerCase()
 
     if (!['on', 'off'].includes(argumento)) {
         const config = obtenerConfig(chat)
 
-        return enviar(
-            `┏━━━━━━━━━━━━━━━┓
+        return sock.sendMessage(chat, {
+            text: `┏━━━━━━━━━━━━━━━━━━┓
        𝑾𝑬𝑳𝑪𝑶𝑴𝑬
-┗━━━━━━━━━━━━━━━┛
+┗━━━━━━━━━━━━━━━━━━┛
 
 Estado: ${config.enabled ? '🟢 Activado' : '🔴 Desactivado'}
 
-Comandos:
 > .welcome on
 > .welcome off`
-        )
+        }, { quoted: msg })
     }
 
     let metadata
 
     try {
         metadata = await sock.groupMetadata(chat)
-    } catch (error) {
-        console.error('[WELCOME] Error al obtener administradores:', error)
-        return enviar('*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*')
+    } catch {
+        return sock.sendMessage(chat, {
+            text: '*𝘕𝘰 𝘴𝘦 𝘱𝘶𝘥𝘰 𝘰𝘣𝘵𝘦𝘯𝘦𝘳 𝘭𝘢 𝘪𝘯𝘧𝘰𝘳𝘮𝘢𝘤𝘪𝘰́𝘯 𝘥𝘦𝘭 𝘨𝘳𝘶𝘱𝘰.*'
+        }, { quoted: msg })
     }
 
-    if (!esAdmin(metadata, sender)) {
-        return enviar('*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*')
+    const sender = msg.key.participant || msg.key.remoteJid
+
+    const limpiar = jid => String(jid || '').replace(/:\d+@/, '@')
+
+    const participante = metadata.participants?.find(p =>
+        [p.id, p.jid, p.lid, p.phoneNumber]
+            .filter(Boolean)
+            .map(limpiar)
+            .includes(limpiar(sender))
+    )
+
+    if (!['admin', 'superadmin'].includes(participante?.admin)) {
+        return sock.sendMessage(chat, {
+            text: '*𝘚𝘰𝘭𝘰 𝘭𝘰𝘴 𝘢𝘥𝘮𝘪𝘯𝘪𝘴𝘵𝘳𝘢𝘥𝘰𝘳𝘦𝘴 𝘱𝘶𝘦𝘥𝘦𝘯 𝘶𝘴𝘢𝘳 𝘦𝘴𝘵𝘦 𝘤𝘰𝘮𝘢𝘯𝘥𝘰.*'
+        }, { quoted: msg })
     }
 
-    if (argumento === 'on') {
-        actualizarConfig(chat, { enabled: true })
-        return enviar('*𝘓𝘢𝘴 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢𝘴 𝘺 𝘥𝘦𝘴𝘱𝘦𝘥𝘪𝘥𝘢𝘴 𝘩𝘢𝘯 𝘴𝘪𝘥𝘰 𝘢𝘤𝘵𝘪𝘷𝘢𝘥𝘢𝘴.*')
-    }
+    actualizarConfig(chat, {
+        enabled: argumento === 'on'
+    })
 
-    actualizarConfig(chat, { enabled: false })
-    return enviar('*𝘓𝘢𝘴 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢𝘴 𝘺 𝘥𝘦𝘴𝘱𝘦𝘥𝘪𝘥𝘢𝘴 𝘩𝘢𝘯 𝘴𝘪𝘥𝘰 𝘥𝘦𝘴𝘢𝘤𝘵𝘪𝘷𝘢𝘥𝘢𝘴.*')
+    return sock.sendMessage(chat, {
+        text: argumento === 'on'
+            ? '*𝘓𝘢𝘴 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢𝘴 𝘺 𝘥𝘦𝘴𝘱𝘦𝘥𝘪𝘥𝘢𝘴 𝘩𝘢𝘯 𝘴𝘪𝘥𝘰 𝘢𝘤𝘵𝘪𝘷𝘢𝘥𝘢𝘴.*'
+            : '*𝘓𝘢𝘴 𝘣𝘪𝘦𝘯𝘷𝘦𝘯𝘪𝘥𝘢𝘴 𝘺 𝘥𝘦𝘴𝘱𝘦𝘥𝘪𝘥𝘢𝘴 𝘩𝘢𝘯 𝘴𝘪𝘥𝘰 𝘥𝘦𝘴𝘢𝘤𝘵𝘪𝘷𝘢𝘥𝘢𝘴.*'
+    }, { quoted: msg })
 }
 
 handler.command = ['welcome']
@@ -163,11 +150,10 @@ handler.menu = true
 
 export default handler
 
-// Evento automático de bienvenida y despedida
+// Evento automático
 globalThis.processWelcome = async (sock, update) => {
     try {
         const groupId = update.id
-
         if (!groupId?.endsWith('@g.us')) return
 
         const config = obtenerConfig(groupId)
@@ -183,36 +169,69 @@ globalThis.processWelcome = async (sock, update) => {
 
         const metadata = await sock.groupMetadata(groupId)
 
-        const template = update.action === 'add'
-            ? config.welcome
-            : config.bye
+        const tipo = update.action === 'add' ? 'welcome' : 'bye'
+        const template = config[tipo]
+        const media = config[`${tipo}Media`]
 
         for (const user of users) {
-            const mensaje = template
+            const mensaje = String(template || '')
                 .replace(/@user/g, `@${user.split('@')[0]}`)
                 .replace(/@group/g, metadata.subject || 'Grupo')
                 .replace(/@desc/g, metadata.desc || 'Sin descripción')
 
+            if (media?.path && fs.existsSync(media.path)) {
+                const buffer = fs.readFileSync(media.path)
+
+                if (media.type === 'image') {
+                    await sock.sendMessage(groupId, {
+                        image: buffer,
+                        caption: mensaje,
+                        mentions: [user]
+                    })
+                    continue
+                }
+
+                if (media.type === 'video') {
+                    await sock.sendMessage(groupId, {
+                        video: buffer,
+                        caption: mensaje,
+                        gifPlayback: Boolean(media.gif),
+                        mentions: [user]
+                    })
+                    continue
+                }
+
+                if (media.type === 'audio') {
+                    await sock.sendMessage(groupId, {
+                        audio: buffer,
+                        mimetype: media.mimetype,
+                        ptt: false
+                    })
+
+                    await sock.sendMessage(groupId, {
+                        text: mensaje,
+                        mentions: [user]
+                    })
+                    continue
+                }
+            }
+
             let foto = null
 
-            // Foto del usuario
             try {
                 foto = await sock.profilePictureUrl(user, 'image')
             } catch {}
 
-            // Foto del grupo
             if (!foto) {
                 try {
                     foto = await sock.profilePictureUrl(groupId, 'image')
                 } catch {}
             }
 
-            // Foto del bot
             if (!foto) {
                 try {
-                    const botId = sock.user?.id
-                    if (botId) {
-                        foto = await sock.profilePictureUrl(botId, 'image')
+                    if (sock.user?.id) {
+                        foto = await sock.profilePictureUrl(sock.user.id, 'image')
                     }
                 } catch {}
             }
