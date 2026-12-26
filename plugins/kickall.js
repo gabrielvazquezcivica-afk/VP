@@ -183,7 +183,7 @@ handler.command = [
     'sacaratodos'
 ]
 
-handler.help = ['kickall']
+handler.help = ['putos']
 handler.tags = ['grupo']
 handler.menu = true
 handler.group = true
