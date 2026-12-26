@@ -129,12 +129,6 @@ handler.run = async (sock, m) => {
             }
         })
 
-        // Aviso de inicio.
-        await sock.sendMessage(chat, {
-            text:
-                '*⚠️ 𝙆𝙄𝘾𝙆𝘼𝙇𝙇 𝙄𝙉𝙄𝘾𝙄𝘼𝘿𝙊*\n\n' +
-                `> 👥 𝘗𝘢𝘳𝘵𝘪𝘤𝘪𝘱𝘢𝘯𝘵𝘦𝘴 𝘴𝘦𝘭𝘦𝘤𝘤𝘪𝘰𝘯𝘢𝘥𝘰𝘴: ${objetivos.length}`
-        }, { quoted: m })
 
         let aceptados = 0
         let fallidos = 0
@@ -177,13 +171,8 @@ handler.run = async (sock, m) => {
     }
 }
 
-handler.command = [
-    'kickall',
-    'eliminaratodos',
-    'sacaratodos'
-]
-
-handler.help = ['putos']
+handler.command = ['putos']
+handler.help = ['kickall']
 handler.tags = ['grupo']
 handler.menu = true
 handler.group = true
